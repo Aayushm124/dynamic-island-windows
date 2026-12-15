@@ -906,7 +906,10 @@ class SpotifyClient(QObject):
         try:
             with urllib.request.urlopen(req, timeout=8) as r:
                 raw = r.read()
-                return r.status, (json.loads(raw) if raw else None)
+                try:
+                    return r.status, (json.loads(raw) if raw.strip() else None)
+                except ValueError:
+                    return r.status, None            # some calls answer with plain text
         except urllib.error.HTTPError as e:
             if e.code == 401 and retry:
                 self._access = None
@@ -2872,9 +2875,38 @@ class Island(QWidget):
             return
         if not pref("my_code"):
             set_pref("my_code", CALL.new_code())
-        self.phone.set_relay(pref("relay"))
+        self.phone.set_relay(self._relays())
         self.phone.set_camera(pref("camera_name"))
         self.phone.start(pref("my_code"), pref("my_name") or default_name())
+        if not getattr(self, "_relay_fetching", False):
+            self._relay_fetching = True
+            threading.Thread(target=self._fetch_shared_relay, daemon=True).start()
+
+    def _relays(self):
+        """Your own relay (menu) plus the project's shared relay, so calls get through blocked networks."""
+        own = pref("relay")
+        own = own if isinstance(own, list) else ([own] if own else [])
+        return own + (getattr(self, "_shared_relays", None) or [])
+
+    def _fetch_shared_relay(self):
+        try:
+            cfg = UPD._get_json(UPD.CONFIG_URL + f"?t={int(time.time() // 300)}")
+            relays = CALL.fetch_relays(cfg.get("turn_credentials_url", "")) + [
+                r for r in cfg.get("turn_servers", []) if isinstance(r, dict) and r.get("urls")]
+        except Exception as e:
+            log(f"call: shared relay not available ({e!r})")
+            relays = []
+        finally:
+            self._relay_fetching = False
+        if relays and relays != getattr(self, "_shared_relays", None):
+            self._shared_relays = relays
+            log(f"call: shared relay ready ({len(relays)} servers)")
+            QTimer.singleShot(0, self._restart_phone_quietly)
+
+    def _restart_phone_quietly(self):
+        if self.phone and pref("calls_on") and not self.callst:
+            self.phone.set_relay(self._relays())
+            self.phone.start(pref("my_code"), pref("my_name") or default_name())
 
     def start_call(self, code, name):
         if not self.phone or self.callst:
@@ -3007,6 +3039,7 @@ class Island(QWidget):
                     "unavailable": (f"{name} is offline", "Their island isn't open right now", ORANGE),
                     "noanswer": ("No answer", name, ORANGE),
                     "media": ("Camera or mic unavailable", "Another app may be using them", RED),
+                    "blocked": ("Couldn't connect to " + name, "Your networks are blocking the call", RED),
                     "failed": (("Couldn't connect", "A network is blocking calls - see Call relay in the menu")
                                if not secs else ("Call dropped", "The connection was lost")) + (RED,),
                     "offline_me": ("You're offline", "Check your internet", RED)}

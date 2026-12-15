@@ -142,7 +142,7 @@ function setupConn(c2){
     else if (d.t === "cancel" && incoming && code(incoming.peer) === from) { incoming.close(); incoming = null; emit({t: "ring_cancel", from}); }
     else if (d.t === "answered" && from === callCode && !t0) {
       clearTimeout(ringTimer); $("sub").textContent = "Connecting…";
-      ringTimer = setTimeout(() => { if (!t0) endCall("failed"); }, 30000);
+      ringTimer = setTimeout(() => { if (!t0) endCall("blocked"); }, 32000);
     }
     else if (d.t === "cam") { $("remote").style.opacity = d.on ? 1 : 0; note(d.on ? "" : "Camera off"); }
     else if (d.t === "file_chunk") {
@@ -294,7 +294,7 @@ function showLocal(s){ local = s; $("local").srcObject = s; }
 function ui(name, sub){ $("name").textContent = name; $("sub").textContent = sub || ""; }
 function note(t){ $("note").textContent = t || ""; }
 function wire(c2){
-  call = c2;
+  call = c2; iceUp = false; gotStream = false; clearTimeout(blockTimer);
   c2.on("stream", s => {
     const v = $("remote");
     if (v.srcObject !== s) v.srcObject = s;
@@ -302,19 +302,43 @@ function wire(c2){
     const p = v.play(); if (p && p.catch) p.catch(e => emit({t: "cam_log", msg: "remote video play: " + (e.name || e)}));
     document.body.classList.remove("alone"); note("");
     clearTimeout(ringTimer);
-    if (!t0) { t0 = Date.now(); tick = setInterval(() => { const s2 = Math.floor((Date.now() - t0) / 1000);
-      $("sub").textContent = Math.floor(s2 / 60) + ":" + String(s2 % 60).padStart(2, "0"); }, 500); emit({t: "connected"});
-      startStats(c2); }
+    gotStream = true;
+    if (iceUp) live(c2);
+    else {
+      $("sub").textContent = "Connecting…";
+      clearTimeout(blockTimer);          // whatever the network does, don't wait forever
+      blockTimer = setTimeout(() => { if (call === c2 && !t0) endCall("blocked"); }, 25000);
+    }
   });
   c2.on("close", () => { if (call === c2) endCall("ended"); });
   c2.on("error", e => { emit({t: "cam_log", msg: "call error: " + (e && (e.type || e.message) || e)}); if (call === c2) endCall("failed"); });
   c2.on("iceStateChanged", st => {
     emit({t: "ice", state: st});
     if (call !== c2) return;
-    if (st === "checking" && !t0) { $("sub").textContent = "Connecting…";
-      setTimeout(() => { if (call === c2 && !t0) $("sub").textContent = "Still connecting… a network may be blocking calls"; }, 9000); }
-    if (st === "failed") endCall("failed");
+    if (st === "connected" || st === "completed") {
+      iceUp = true; clearTimeout(blockTimer);
+      if (gotStream) live(c2);
+      return;
+    }
+    if (st === "checking" && !t0) {
+      $("sub").textContent = "Connecting…";
+      clearTimeout(blockTimer);
+      blockTimer = setTimeout(() => { if (call === c2 && !t0) endCall("blocked"); }, 25000);
+    }
+    if ((st === "disconnected" || st === "failed") && !t0) {
+      clearTimeout(blockTimer);                      // never got through: give it a moment, then say why
+      blockTimer = setTimeout(() => { if (call === c2 && !t0) endCall("blocked"); }, st === "failed" ? 0 : 6000);
+    } else if (st === "failed") endCall("failed");
   });
+}
+let iceUp = false, gotStream = false, blockTimer = null;
+function live(c2){
+  if (t0) return;
+  t0 = Date.now(); clearTimeout(ringTimer); clearTimeout(blockTimer);
+  tick = setInterval(() => { const s2 = Math.floor((Date.now() - t0) / 1000);
+    $("sub").textContent = Math.floor(s2 / 60) + ":" + String(s2 % 60).padStart(2, "0"); }, 500);
+  emit({t: "connected"});
+  startStats(c2);
 }
 async function placeCall(to, name){
   if (call || incoming) return;
@@ -334,7 +358,7 @@ async function answer(name){
   const s = await getMedia(); if (!s) { c2.close(); endCall("media"); return; }
   showLocal(s); c2.answer(s); wire(c2);
   sendData(callCode, {t: "answered"});
-  ringTimer = setTimeout(() => { if (!t0) endCall("failed"); }, 30000);
+  ringTimer = setTimeout(() => { if (!t0) endCall("blocked"); }, 32000);
 }
 function decline(){
   if (!incoming) return;
@@ -398,7 +422,7 @@ async function ease(c2, bps, scale){
   } catch (e) { emit({t: "cam_log", msg: "ease failed: " + (e.name || e)}); }
 }
 function endCall(why){
-  clearInterval(statsTimer);
+  clearInterval(statsTimer); clearTimeout(blockTimer);
   const had = !!(call || callCode);
   clearTimeout(ringTimer); clearInterval(tick);
   const secs = t0 ? Math.round((Date.now() - t0) / 1000) : 0;
@@ -610,11 +634,30 @@ class Phone(QObject):
         self._js(f"sendMsg({json.dumps(code)}, {json.dumps(text)}, {int(msg_id)})")
 
     def set_relay(self, relay):
-        """relay = {"urls": [...], "username": .., "credential": ..} or None. Applies on the next start()."""
-        self._js(f"EXTRA_ICE = {json.dumps([relay] if relay else [])}")
+        """Extra relay (TURN) servers: a dict {"urls", "username", "credential"}, a list of them, or None.
+        Applies on the next start()."""
+        servers = relay if isinstance(relay, list) else ([relay] if relay else [])
+        self._js(f"EXTRA_ICE = {json.dumps(servers)}")
+
 
     def set_camera(self, name):
         self._js(f"prefCam = {json.dumps(name or '')}")
 
     def set_name(self, name):
         self._js(f"myName = {json.dumps(name)}")
+
+
+def fetch_relays(credentials_url, timeout=10):
+    """Relay servers from a provider's credentials link (e.g. Metered Open Relay:
+    https://<app>.metered.live/api/v1/turn/credentials?apiKey=...). Returns a list or []."""
+    import urllib.request
+    if not credentials_url or not credentials_url.startswith("https://"):
+        return []
+    req = urllib.request.Request(credentials_url, headers={"User-Agent": "DynamicIslandWindows"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    out = []
+    for x in (data if isinstance(data, list) else data.get("iceServers", [])):
+        if isinstance(x, dict) and x.get("urls"):
+            out.append({k: x[k] for k in ("urls", "username", "credential") if k in x})
+    return out

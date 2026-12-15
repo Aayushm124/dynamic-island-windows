@@ -14,6 +14,7 @@ import json
 import time
 import subprocess
 import threading
+import urllib.error
 import urllib.request
 from datetime import datetime, date
 
@@ -22,6 +23,7 @@ from PySide6.QtCore import QObject, Signal
 REPO = "Aayushm124/dynamic-island-windows"          # change this if you fork the project
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 NEWS_URL = f"https://raw.githubusercontent.com/{REPO}/main/announcements.json"
+CONFIG_URL = f"https://raw.githubusercontent.com/{REPO}/main/config.json"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases/latest"
 UA = {"User-Agent": "DynamicIslandWindows", "Accept": "application/vnd.github+json"}
 
@@ -95,9 +97,27 @@ class Updater(QObject):
     def check(self):
         threading.Thread(target=self._check, daemon=True).start()
 
+    def _latest_without_api(self):
+        """GitHub's API allows 60 checks an hour per internet connection - on shared Wi-Fi that runs
+        out. The public release page has no such limit: its address tells us the newest version."""
+        req = urllib.request.Request(RELEASES_PAGE, headers={"User-Agent": UA["User-Agent"]}, method="HEAD")
+        with urllib.request.urlopen(req, timeout=15) as r:
+            final = r.geturl()
+        tag = final.rstrip("/").rsplit("/", 1)[-1]
+        if not tag.lower().startswith("v"):
+            raise IOError(f"unexpected release page {final}")
+        return {"tag_name": tag, "body": "", "html_url": final,
+                "assets": [{"name": "DynamicIsland.exe", "size": 0,
+                            "browser_download_url": f"https://github.com/{REPO}/releases/download/{tag}/DynamicIsland.exe"}]}
+
     def _check(self):
         try:
-            rel = _get_json(API_LATEST)
+            try:
+                rel = _get_json(API_LATEST)
+            except urllib.error.HTTPError as e:
+                if e.code not in (403, 429):
+                    raise
+                rel = self._latest_without_api()
             tag = rel.get("tag_name", "")
             asset = next((a for a in rel.get("assets", []) if a.get("name", "").lower().endswith(".exe")), None)
             if newer(tag, self.version) and asset:

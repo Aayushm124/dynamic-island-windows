@@ -1,0 +1,5 @@
+{
+  "_how_to": "Shared settings every island reads (no new release needed). turn_credentials_url: a relay provider's credentials link, e.g. Metered Open Relay https://<your-app>.metered.live/api/v1/turn/credentials?apiKey=... - it lets calls get through networks that block direct connections. turn_servers: optional fixed relay servers [{\"urls\": ..., \"username\": ..., \"credential\": ...}]. Anything here is public.",
+  "turn_credentials_url": "",
+  "turn_servers": []
+}
