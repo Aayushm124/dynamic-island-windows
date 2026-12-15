@@ -52,6 +52,26 @@ def exe_path():
     return os.path.abspath(sys.executable)
 
 
+def fresh_env():
+    """Environment for starting a new copy of the exe as its own app.
+
+    A one-file exe unpacks itself to a temp folder and leaves variables pointing there.
+    If the new copy inherits them it uses the OLD copy's temp folder, which is deleted
+    when the old copy quits -> "no Qt platform plugin could be initialized"."""
+    env = dict(os.environ)
+    tmp = os.path.normcase(getattr(sys, "_MEIPASS", "") or "")
+    for k in list(env):
+        if k.upper().startswith(("_PYI", "_MEI")):
+            env.pop(k)
+        elif tmp and k.upper() != "PATH" and tmp in os.path.normcase(env[k]):
+            env.pop(k)                         # QT_PLUGIN_PATH, QTWEBENGINEPROCESS_PATH, ...
+    if tmp and "PATH" in env:                  # drop the old temp folder from PATH
+        parts = [p for p in env["PATH"].split(os.pathsep) if tmp not in os.path.normcase(p)]
+        env["PATH"] = os.pathsep.join(parts)
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
 def cleanup_old():
     """Remove the previous version left behind by the last update."""
     if not frozen():
@@ -187,6 +207,7 @@ class Updater(QObject):
             return False
         flags = 0x00000008 | 0x00000200        # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         subprocess.Popen([cur, "--after-update", str(os.getpid())], close_fds=True,
+                         env=fresh_env(),
                          creationflags=flags if sys.platform == "win32" else 0)
         self.log("update: installed, restarting")
         return True
