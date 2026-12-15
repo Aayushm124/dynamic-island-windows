@@ -86,7 +86,7 @@ Needs Python 3.10+ ("Add Python to PATH" ticked). The app appears in `dist\Dynam
 To run without building: `pip install -r requirements.txt` then `pythonw dynamic_island.py`
 (`python dynamic_island.py --demo` plays a fake song so you can try the UI).
 
-**Releases are built automatically:** publish a release (or push a tag like `v1.0.0`) and
+**Releases are built automatically:** publish a release on GitHub and
 GitHub Actions builds `DynamicIsland.exe` on Windows and attaches it to the release.
 
 | File | What's in it |
