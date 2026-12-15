@@ -2,20 +2,6 @@
   "_how_to": "Each message shows ONCE on every island while today is between start and end (YYYY-MM-DD, both optional). Give every new message a new id. link (optional, https only) opens when the alert is clicked. min_version / max_version (optional) limit it to some app versions. Edit this file on GitHub and save; islands pick it up within a few hours.",
   "messages": [
     {
-      "id": "test-2-2026-12-15",
-      "title": "Test message 2 🎉",
-      "text": "Second test - sent 2 minutes later. Announcements are working!",
-      "start": "2026-12-15",
-      "end": "2026-12-16"
-    },
-    {
-      "id": "test-2026-12-15",
-      "title": "Test message 👋",
-      "text": "If you can read this, announcements work!",
-      "start": "2026-12-15",
-      "end": "2026-12-16"
-    },
-    {
       "id": "welcome-1-1",
       "title": "Dynamic Island 1.1",
       "text": "Updates now install with one click - and you'll get news like this right here.",
