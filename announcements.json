@@ -1,0 +1,19 @@
+{
+  "_how_to": "Each message shows ONCE on every island while today is between start and end (YYYY-MM-DD, both optional). Give every new message a new id. link (optional, https only) opens when the alert is clicked. min_version / max_version (optional) limit it to some app versions. Edit this file on GitHub and save; islands pick it up within a few hours.",
+  "messages": [
+    {
+      "id": "welcome-1-1",
+      "title": "Dynamic Island 1.1",
+      "text": "Updates now install with one click - and you'll get news like this right here.",
+      "start": "2026-12-15",
+      "end": "2026-12-31"
+    },
+    {
+      "id": "doomsday-no-spoilers",
+      "title": "Doomsday is out! 🍿",
+      "text": "Seen it already? NO SPOILERS for the rest of us!! 🤐",
+      "start": "2026-12-17",
+      "end": "2026-12-24"
+    }
+  ]
+}

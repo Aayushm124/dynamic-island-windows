@@ -73,6 +73,7 @@ import island_video as V   # noqa: E402  (YouTube video inside the island)
 import island_ai as AI     # noqa: E402  (Gemini: ask anything, song meaning, lyric translation)
 import island_devices as D  # noqa: E402  (earbuds battery, camera mirror)
 import island_call as CALL  # noqa: E402  (video calls + messages between island users)
+import island_update as UPD  # noqa: E402  (updates + announcements from GitHub)
 
 # Use Windows' own certificate check for HTTPS (Spotify, lyrics, YouTube). Python's
 # built-in check fails on many PCs - e.g. when an antivirus scans secure connections.
@@ -91,6 +92,8 @@ except Exception:
 CLOCK_24H = False
 TOP_MARGIN = 8                      # px from top of screen (default spot)
 SNAP_DISTANCE = 40                  # drag within this many px of top-center to snap back
+
+APP_VERSION = "1.1.0"               # set automatically from the release tag when GitHub builds the app
 
 HOTKEY_TOGGLE = "ctrl+alt+i"        # show / hide the island
 HOTKEY_EXPAND = "ctrl+alt+o"        # keep it open / let it close
@@ -145,7 +148,8 @@ PREF_DEFAULTS = {"theme": "auto", "glass": False, "karaoke": True, "glow": True,
                  "hide_maximized": HIDE_WHEN_MAXIMIZED, "hide_fullscreen": HIDE_WHEN_FULLSCREEN,
                  "video_pip": False, "beat_sens": 1.32,
                  "battery_saver": True, "night_dim": True, "calendar_url": "",
-                 "calls_on": True, "camera_name": "", "relay": None, "my_code": "", "my_name": "", "friends": [],
+                 "calls_on": True, "camera_name": "", "relay": None, "news_on": True, "news_seen": [],
+                 "last_version": "", "update_skip": "", "my_code": "", "my_name": "", "friends": [],
                  "gemini_key": "", "ai_speed": "fast", "lyrics_translate": "off", "translate_to": "English"}
 SIZE_MIRROR = QSize(380, 232)
 SIZE_RING = QSize(430, 78)
@@ -1484,6 +1488,9 @@ class Island(QWidget):
         self.msg_to = None               # (code, name) while typing a message
         self.last_msgs = {}              # code -> (text, from_me, time)
         self._msg_queue = []
+        self._later = []                 # alerts waiting until the island is free (updates, news)
+        self.updater = self.news = None
+        self.update_info = None
         self._msg_id = 0
         self._ring_stop = threading.Event()
         self.ring_timer = QTimer(self)
@@ -1788,6 +1795,8 @@ class Island(QWidget):
     def tick(self):
         if self._msg_queue and self.mode == "compact" and self.isVisible():
             self._show_msg(*self._msg_queue.pop(0))
+        elif self._later and self.mode == "compact" and self.isVisible():
+            self._later.pop(0)()
         b = psutil.sensors_battery()
         self.batt = b
         if b:
@@ -2343,6 +2352,95 @@ class Island(QWidget):
         if e.button() == Qt.MouseButton.LeftButton and self.mode != "search" \
                 and not any(r.contains(e.position()) for r in self.buttons.values()):
             self.open_search()
+
+    # ── updates + announcements ──────────────────────────────────────────
+    def _when_free(self, fn):
+        """Run fn now if the island is idle, else as soon as it is (after a call, search, etc.)."""
+        if self.mode == "compact" and self.isVisible():
+            fn()
+        else:
+            self._later.append(fn)
+
+    def on_update(self, info, manual=False):
+        self.update_info = info
+        if not manual and pref("update_skip") == info["version"]:
+            return
+        set_pref("update_skip", info["version"])        # auto-checks mention each version once a day max
+        self._when_free(lambda: self.show_alert(
+            "update", f"Update available · {info['version']}",
+            "Click to install" if UPD.frozen() else "Click to open the download page",
+            BLUE, 10000, action=self.install_update))
+
+    def install_update(self):
+        info = self.update_info
+        if not info:
+            return
+        if not UPD.frozen():                # running from source: just show the release
+            webbrowser.open(info.get("page") or UPD.RELEASES_PAGE)
+            return
+        self._downloading = True
+        self.show_alert("update", "Downloading update…", "0%", BLUE, 600000)
+        self.updater.download(info)
+
+    def on_update_progress(self, pct):
+        if self.mode == "alert" and self.alert and self.alert[0] == "update":
+            self.alert = ("update", f"Downloading {self.update_info['version']}…", f"{pct}%", BLUE)
+            self.update()
+
+    def on_update_ready(self, path):
+        if self.mode == "alert":
+            self.alert = ("update", "Installing update…", "The island will restart", BLUE)
+            self.update()
+        if self.updater.install(path):
+            QTimer.singleShot(400, QApplication.instance().quit)
+        else:
+            self.on_update_failed("Couldn't replace the app - opening the download page")
+            webbrowser.open((self.update_info or {}).get("page") or UPD.RELEASES_PAGE)
+
+    def on_update_failed(self, msg):
+        if self.mode == "alert" and self.alert and self.alert[0] == "update":
+            self.alert_timer.stop()
+            self.mode = "compact"
+        if getattr(self, "_manual_check", False) or getattr(self, "_downloading", False):
+            self._manual_check = self._downloading = False
+            self._when_free(lambda: self.show_alert("low", "Update", msg, RED, 4000))
+
+    def on_up_to_date(self, latest):
+        if getattr(self, "_manual_check", False):
+            self._manual_check = False
+            self.show_alert("ok", "You're up to date", f"Dynamic Island {APP_VERSION}", GREEN, 3000)
+
+    def check_updates(self):
+        self._manual_check = True
+        if self.update_info and UPD.newer(self.update_info["version"], APP_VERSION):
+            self._manual_check = False
+            self.on_update(self.update_info, manual=True)
+            return
+        self.show_alert("update", "Checking for updates…", "", BLUE, 8000)
+        self.updater.check()
+
+    def on_news(self, m):
+        if not pref("news_on"):
+            return
+
+        def show():
+            seen = list(pref("news_seen") or [])
+            if m["id"] in seen:
+                return
+            set_pref("news_seen", (seen + [m["id"]])[-200:])
+            play_notify()
+            act = (lambda: webbrowser.open(m["link"])) if m.get("link") else None
+            self.show_alert("news", m["title"] or "Dynamic Island", m["text"], ORANGE, 9000, action=act)
+            log(f"news: showed {m['id']}")
+        self._when_free(show)
+
+    def _draw_megaphone(self, p, c, s, color):
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        p.drawPolygon(QPolygonF([QPointF(c.x() - s * 0.45, c.y() - s * 0.16), QPointF(c.x() + s * 0.32, c.y() - s * 0.5),
+                                 QPointF(c.x() + s * 0.32, c.y() + s * 0.5), QPointF(c.x() - s * 0.45, c.y() + s * 0.16)]))
+        p.drawRoundedRect(QRectF(c.x() - s * 0.55, c.y() - s * 0.2, s * 0.22, s * 0.4), s * 0.05, s * 0.05)
+        p.drawRoundedRect(QRectF(c.x() - s * 0.32, c.y() + s * 0.1, s * 0.14, s * 0.4), s * 0.05, s * 0.05)
 
     # ── friends, calls, messages ─────────────────────────────────────────
     def friends(self):
@@ -4970,6 +5068,15 @@ class Island(QWidget):
             self._draw_buds_icon(p, circle.center(), 16, color)
         elif kind == "msg":
             self._draw_bubble_icon(p, circle.center(), 15, color)
+        elif kind == "news":
+            self._draw_megaphone(p, circle.center(), 16, color)
+        elif kind == "update":
+            c = circle.center()
+            p.setPen(QPen(color, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(c + QPointF(0, -6), c + QPointF(0, 4))
+            p.drawLine(c + QPointF(-4.5, 0), c + QPointF(0, 4.5))
+            p.drawLine(c + QPointF(4.5, 0), c + QPointF(0, 4.5))
+            p.drawLine(c + QPointF(-6, 7.5), c + QPointF(6, 7.5))
         elif kind == "call":
             self._draw_camera_icon(p, circle.center(), 15, color)
         elif kind == "event":
@@ -5449,6 +5556,11 @@ def tray_icon():
 
 
 def main():
+    if "--after-update" in sys.argv:                  # the old copy is closing: let it let go first
+        i = sys.argv.index("--after-update")
+        if i + 1 < len(sys.argv):
+            UPD.wait_for_exit(sys.argv[i + 1])
+    UPD.cleanup_old()
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     load_settings()
@@ -5478,6 +5590,28 @@ def main():
         island.start_phone()
     gemini = AI.Gemini(lambda: pref("gemini_key"), log, lambda: pref("ai_speed"))
     island.ai = gemini
+    updater = UPD.Updater(APP_VERSION, log)
+    island.updater = updater
+    updater.available.connect(island.on_update)
+    updater.up_to_date.connect(island.on_up_to_date)
+    updater.failed.connect(island.on_update_failed)
+    updater.progress.connect(island.on_update_progress)
+    updater.ready.connect(island.on_update_ready)
+    news = UPD.News(APP_VERSION, lambda: pref("news_seen") or [], log)
+    island.news = news
+    news.message.connect(island.on_news)
+    if "--demo" not in sys.argv:
+        news.start(delay=25)
+        QTimer.singleShot(60000, updater.check)                       # a minute after starting...
+        daily = QTimer(island)
+        daily.timeout.connect(updater.check)                          # ...and once a day
+        daily.start(24 * 3600 * 1000)
+        island._daily_update = daily
+    if pref("last_version") and pref("last_version") != APP_VERSION:
+        QTimer.singleShot(4000, lambda: island._when_free(lambda: island.show_alert(
+            "update", f"Updated to {APP_VERSION}", "Click to see what's new", GREEN, 6000,
+            action=lambda: webbrowser.open(UPD.RELEASES_PAGE))))
+    set_pref("last_version", APP_VERSION)
     gemini.chunk.connect(island.on_ai_chunk)
     gemini.done.connect(island.on_ai_done)
     gemini.failed.connect(island.on_ai_failed)
@@ -5712,6 +5846,13 @@ def main():
         a.toggled.connect(set_autostart)
         menu.addAction(a)
         menu.addSeparator()
+    menu.addSeparator()
+    upd_action = menu.addAction(f"Check for updates  (version {APP_VERSION})", island.check_updates)
+    news_action = menu.addAction("Announcements from the developer")
+    news_action.setCheckable(True)
+    news_action.setChecked(bool(pref("news_on")))
+    news_action.toggled.connect(lambda on: (set_pref("news_on", bool(on)), on and news.check_now()))
+    _ = upd_action
     menu.addAction("Quit", app.quit)
     island.menu = menu
 

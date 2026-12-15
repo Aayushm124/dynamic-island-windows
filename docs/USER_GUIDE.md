@@ -165,5 +165,11 @@ Double-click build_exe.bat. When it finishes, DynamicIsland.exe is in the dist f
 Copy it anywhere (e.g. C:\DynamicIsland) and double-click to run - no Python needed.
 Right-click the island > Start with Windows to launch it at startup.
 
+## Updates and announcements
+The island checks for a new version about once a day and shows "Update available" - click it to
+download, install and restart. Right-click > "Check for updates" checks now (and shows your version).
+Short announcements from the developer appear once each; turn them off with right-click >
+"Announcements from the developer".
+
 ## Credits
 Calls use PeerJS (peerjs.com, MIT licence), included as peerjs.min.js.

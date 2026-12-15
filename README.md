@@ -66,9 +66,28 @@ Needs Windows 10 or 11 (64-bit). Nothing else to install.
 
 Change any of them: right-click the island → **Shortcuts…**  ·  Everything else is in the [user guide](docs/USER_GUIDE.md).
 
+## Updates & announcements
+
+- **Updates install themselves.** About once a day the island checks for a new release. When there is one,
+  it shows *"Update available"* - one click downloads it, swaps it in and restarts. (Right-click → **Check for updates** to check now.)
+- **News from the developer.** Short messages (like *"NO SPOILERS!! 🤐"*) can pop up in the island, once each.
+  Turn them off: right-click → **Announcements from the developer**.
+
+**Posting an announcement (maintainers):** edit [`announcements.json`](announcements.json) on GitHub, add a message with a
+new `id`, and commit. Islands pick it up within a few hours:
+
+```json
+{ "id": "doomsday-no-spoilers", "title": "Doomsday is out! 🍿",
+  "text": "Seen it already? NO SPOILERS for the rest of us!! 🤐",
+  "start": "2026-12-17", "end": "2026-12-24" }
+```
+`start` / `end` (optional) limit the days it shows; `link` (optional, https) opens when it's clicked;
+`min_version` / `max_version` (optional) target certain versions.
+
 ## Your privacy
 
 - **No account, no tracking, no server of ours.** Settings stay on your PC in `%APPDATA%\DynamicIsland`.
+- **Update and announcement checks** are plain downloads of this repository's public release info and `announcements.json` - nothing about you is sent.
 - **Your own keys.** Gemini, Spotify and Google Calendar use keys/links *you* paste in; they are never inside the app or this repo.
 - **Calls** go directly between laptops and are encrypted (WebRTC). A free [PeerJS](https://peerjs.com) server only introduces the two islands. You can turn calls & messages off completely.
 - **Camera** is only on during a call or while Mirror is open.
@@ -86,8 +105,9 @@ Needs Python 3.10+ ("Add Python to PATH" ticked). The app appears in `dist\Dynam
 To run without building: `pip install -r requirements.txt` then `pythonw dynamic_island.py`
 (`python dynamic_island.py --demo` plays a fake song so you can try the UI).
 
-**Releases are built automatically:** publish a release on GitHub and
-GitHub Actions builds `DynamicIsland.exe` on Windows and attaches it to the release.
+**Releases are built automatically:** publish a release on GitHub (tag like `v1.2.0`) and GitHub Actions
+puts that version number into the app, builds `DynamicIsland.exe` on Windows and attaches it to the release.
+Everyone's island then offers the update.
 
 | File | What's in it |
 |---|---|
@@ -97,6 +117,8 @@ GitHub Actions builds `DynamicIsland.exe` on Windows and attaches it to the rele
 | `island_call.py` | Video calls and messages (PeerJS / WebRTC) |
 | `island_video.py` | YouTube video inside the island |
 | `island_devices.py` | Earbuds battery and Mirror |
+| `island_update.py` | One-click updates and announcements |
+| `announcements.json` | Messages shown to every island |
 
 ## Contributing
 

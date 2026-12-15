@@ -22,6 +22,21 @@ jobs:
           python-version: "3.12"
           cache: pip
 
+      - name: Put the release's version number into the app
+        if: github.event_name == 'release'
+        shell: python
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          import os, re
+          v = os.environ["TAG"].lstrip("vV")
+          p = "dynamic_island.py"
+          s = open(p, encoding="utf-8").read()
+          s, n = re.subn(r'^APP_VERSION = "[^"]*"', f'APP_VERSION = "{v}"', s, count=1, flags=re.M)
+          assert n == 1, "APP_VERSION line not found"
+          open(p, "w", encoding="utf-8").write(s)
+          print("version", v)
+
       - name: Build the app
         shell: cmd
         run: build_exe.bat
