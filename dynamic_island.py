@@ -74,6 +74,7 @@ import island_ai as AI     # noqa: E402  (Gemini: ask anything, song meaning, ly
 import island_devices as D  # noqa: E402  (earbuds battery, camera mirror)
 import island_call as CALL  # noqa: E402  (video calls + messages between island users)
 import island_update as UPD  # noqa: E402  (updates + announcements from GitHub)
+import island_together as TOG  # noqa: E402  (listen together + send files to friends)
 
 # Use Windows' own certificate check for HTTPS (Spotify, lyrics, YouTube). Python's
 # built-in check fails on many PCs - e.g. when an antivirus scans secure connections.
@@ -997,6 +998,42 @@ class SpotifyClient(QObject):
             log(f"spotify: play error {e}")
             self.status.emit("Spotify", str(e), False)
 
+    # used by Listen together (blocking - call from a thread)
+    def find_uri(self, title, artist):
+        for q in (f'track:"{title}" artist:"{artist}"', f"{title} {artist}", title):
+            code, j = self._api("GET", "/search", {"q": q, "type": "track", "limit": 1})
+            items = (((j or {}).get("tracks") or {}).get("items") or []) if code == 200 else []
+            if items and items[0]:
+                return items[0].get("uri")
+        return None
+
+    def play_at(self, uri, pos):
+        body = {"uris": [uri], "position_ms": int(max(0.0, pos) * 1000)}
+        code, j = self._api("PUT", "/me/player/play", body=body)
+        if code == 404:
+            dev = self._device(launch=True)
+            if dev:
+                code, j = self._api("PUT", "/me/player/play", {"device_id": dev}, body)
+        if code not in (200, 202, 204):
+            log(f"spotify: play_at failed {code} {j}")
+
+    def pause(self):
+        try:
+            self._api("PUT", "/me/player/pause")
+        except Exception as e:
+            log(f"spotify: pause error {e}")
+
+    def resume(self):
+        try:
+            self._api("PUT", "/me/player/play")
+        except Exception as e:
+            log(f"spotify: resume error {e}")
+
+    def now_uri(self):
+        code, j = self._api("GET", "/me/player/currently-playing")
+        item = (j or {}).get("item") if code == 200 else None
+        return (item or {}).get("uri")
+
     def seek(self, seconds):
         def run():
             try:
@@ -1490,6 +1527,10 @@ class Island(QWidget):
         self._msg_queue = []
         self._later = []                 # alerts waiting until the island is free (updates, news)
         self.updater = self.news = None
+        self.listen = None               # TOG.Listen
+        self.files = None                # TOG.Files
+        self._ext_lyrics, self._ext_thumbs = {}, {}
+        self._host_uri_key = None
         self.update_info = None
         self._msg_id = 0
         self._ring_stop = threading.Event()
@@ -1737,6 +1778,9 @@ class Island(QWidget):
             self.animate()
 
     def on_media(self, info):
+        ext = self.listen.external_info() if self.listen else None
+        if ext:                                  # Listen together via YouTube: show the shared song
+            info = self._external_media(ext)
         now = time.monotonic()
         if info and self.m and now - self._user_toggle_at < 2.0 and info["playing"] != self.m.get("playing") \
                 and info.get("key") == self.m.get("key"):
@@ -1793,6 +1837,8 @@ class Island(QWidget):
         self.update()
 
     def tick(self):
+        if self.listen and self.listen.role == "host":
+            self._after_host_media()
         if self._msg_queue and self.mode == "compact" and self.isVisible():
             self._show_msg(*self._msg_queue.pop(0))
         elif self._later and self.mode == "compact" and self.isVisible():
@@ -2210,6 +2256,19 @@ class Island(QWidget):
             self.close_search(restore=False)
             self.start_call(r["target"], r["name"])
             return
+        if kind in ("flisten", "flisten_stop", "fjoin", "fsend", "faccept"):
+            self.close_search(restore=False)
+            if kind == "flisten":
+                self.start_listen(r["target"], r["name"])
+            elif kind == "flisten_stop":
+                self.stop_listen()
+            elif kind == "fjoin":
+                self.listen.join(r["target"])
+            elif kind == "fsend":
+                QTimer.singleShot(50, lambda: self.send_file_to(r["target"], r["name"]))
+            elif kind == "faccept":
+                self.files.accept(r["target"])
+            return
         if kind == "fmsg":
             self.open_message(r["target"], r["name"])
             return
@@ -2352,6 +2411,196 @@ class Island(QWidget):
         if e.button() == Qt.MouseButton.LeftButton and self.mode != "search" \
                 and not any(r.contains(e.position()) for r in self.buttons.values()):
             self.open_search()
+
+    # ── listen together ──────────────────────────────────────────────────
+    def _external_media(self, ext):
+        key = ext["key"]
+        if key not in self._ext_lyrics:
+            self._ext_lyrics[key] = None
+
+            def fetch():
+                try:
+                    self._ext_lyrics[key] = fetch_lyrics(ext["title"], ext["artist"], "", ext.get("duration") or 0)
+                except Exception:
+                    self._ext_lyrics[key] = []
+                eng = self.listen.engine if self.listen else None
+                vid = getattr(eng, "vid", None)
+                if vid:
+                    try:
+                        with urllib.request.urlopen(f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg", timeout=8) as r:
+                            self._ext_thumbs[key] = r.read()
+                    except Exception:
+                        pass
+            threading.Thread(target=fetch, daemon=True).start()
+        return {"title": ext["title"], "artist": ext["artist"], "playing": ext["playing"],
+                "thumb": self._ext_thumbs.get(key), "key": key, "pos": ext["pos"],
+                "duration": ext["duration"], "timeline": ext["duration"] > 0, "lyrics": self._ext_lyrics.get(key)}
+
+    def host_now(self):
+        m = self.m
+        if not m or not m.get("title") or (m.get("key") or ("", "", ""))[2] == "listen":
+            return None
+        return {"title": m["title"], "artist": m.get("artist", ""), "playing": bool(m.get("playing")),
+                "pos": self.cur_pos(), "duration": m.get("duration") or 0, "app": m["key"][2]}
+
+    def local_now(self):
+        m = self.m
+        if not m:
+            return None
+        return {"title": m["title"], "artist": m.get("artist", ""), "playing": bool(m.get("playing")),
+                "pos": self.cur_pos(), "app": (m.get("key") or ("", "", ""))[2]}
+
+    def _host_control(self, action, value):
+        app = (self.m or {}).get("key", (None, None, None))[2] if self.m else None
+        self.media.control(action, value, app=app)
+        if action == "seek" and self._spotify_ready() and app and "spotify" in str(app).lower():
+            self.spotify.seek(value)
+
+    def _media_control(self, action, value=None, app=None):
+        """Play/pause/skip/seek from the island. While you're a Listen-together guest, the host does it."""
+        if self.listen and self.listen.guest_control(action, value):
+            return
+        self.media.control(action, value, app=app)
+
+    def _after_host_media(self):
+        if not self.listen or self.listen.role != "host":
+            return
+        self.listen.on_host_media()
+        m = self.m
+        if m and self._spotify_ready() and "spotify" in str(m["key"][2]).lower():
+            k = (m["title"], m.get("artist", ""))
+            if k != self._host_uri_key:
+                self._host_uri_key = k
+
+                def run():
+                    try:
+                        uri = self.spotify.now_uri()
+                        if uri:
+                            QTimer.singleShot(0, lambda: self.listen.set_host_uri(k[0], k[1], uri))
+                    except Exception:
+                        pass
+                threading.Thread(target=run, daemon=True).start()
+
+    def make_engine(self, kind):
+        if kind == "spotify":
+            return TOG.SpotifyEngine(self.spotify, self.local_now, log)
+        return TOG.YouTubeEngine(V.VideoWindow, V.youtube_find_video, log)
+
+    def start_listen(self, code, name):
+        if not self.phone or not self.phone.online:
+            self.show_alert("low", "Not connected yet", "Check your internet and try again", RED, 3000)
+            return
+        if self.listen.invite(code, name, pref("my_name") or default_name()):
+            self.show_alert("listen", f"Invited {name}", "to listen together", BLUE, 2600)
+
+    def on_listen(self, kind, info):
+        name = info.get("name", "")
+        if kind == "invited":
+            play_notify()
+            song = info.get("title", "")
+            sub = (song + ("  ·  " + info["artist"] if info.get("artist") else "")) if song else "Click to join"
+            self._when_free(lambda: self.show_alert(
+                "listen", f"{name} wants to listen together", sub + "  ·  click to join", BLUE, 15000,
+                action=lambda: self.listen.join(info["code"])))
+        elif kind == "joined":
+            how = "on your Spotify" if info.get("engine") == "spotify" else "here in the island"
+            self._when_free(lambda: self.show_alert("listen", f"Listening with {name}", how, GREEN, 3000))
+        elif kind == "guest_joined":
+            self._when_free(lambda: self.show_alert("listen", f"{name} joined", "You're listening together", GREEN, 3000))
+        elif kind == "guest_declined":
+            self._when_free(lambda: self.show_alert("listen", f"{name} can't listen now", "", ORANGE, 2600))
+        elif kind == "guest_left":
+            self._when_free(lambda: self.show_alert("listen", f"{name} left", "Listening together ended", DIM, 2600))
+        elif kind in ("host_ended", "lost"):
+            sub = "They stopped sharing" if kind == "host_ended" else "Lost the connection"
+            self._when_free(lambda: self.show_alert("listen", "Listening together ended", sub, DIM, 3000))
+        elif kind == "error":
+            self._when_free(lambda: self.show_alert("low", info.get("title", ""), info.get("sub", ""), ORANGE, 3000))
+        self.update()
+
+    def stop_listen(self):
+        if self.listen and self.listen.active():
+            self.listen.leave()
+            self.show_alert("listen", "Stopped listening together", "", DIM, 2200)
+
+    # ── send files ───────────────────────────────────────────────────────
+    def send_file_to(self, code, name, path=None):
+        if not self.files:
+            return
+        if path is None:
+            from PySide6.QtWidgets import QFileDialog
+            path, _ = QFileDialog.getOpenFileName(None, f"Send a file to {name}")
+            if not path:
+                return
+        if not self.phone.online:
+            self.show_alert("low", "Not connected yet", "Check your internet and try again", RED, 3000)
+            return
+        self.files.offer(code, path, name)
+
+    def on_files(self, kind, info):
+        nm = info.get("name", "")
+        short = nm if len(nm) <= 28 else nm[:18] + "…" + nm[-8:]
+        if kind == "offered":
+            play_notify()
+            self._when_free(lambda: self.show_alert(
+                "file", f"{info['from_name']} wants to send you a file",
+                f"{short}  ·  {TOG.human_size(info['size'])}  ·  click to accept", BLUE, 30000,
+                action=lambda: self.files.accept(info["id"])))
+        elif kind == "waiting":                  # progress messages show only if the island is free right now
+            self.show_alert("file", f"Waiting for {info['to_name']} to accept", short, BLUE, 4000)
+        elif kind in ("accepted", "sending"):
+            who = info.get("from_name") or info.get("to_name") or ""
+            verb = "Receiving" if kind == "accepted" else "Sending"
+            self.show_alert("file", f"{verb} {short}", f"{who}  ·  0%", BLUE, 120000)
+        elif kind == "progress":
+            if self.mode == "alert" and self.alert and self.alert[0] == "file":
+                verb = "Receiving" if info["dir"] == "in" else "Sending"
+                self.alert = ("file", f"{verb} {short}", f"{info.get('who', '')}  ·  {info['pct']}%", BLUE)
+                self.update()
+        elif kind == "received":
+            path = info["path"]
+            if path not in self.shelf:
+                self.shelf = (self.shelf + [path])[-8:]
+                self._save_shelf()
+            self._finish_file_alert()
+            self._when_free(lambda: self.show_alert(
+                "file", f"{short} from {info['from_name']}", "Saved to Downloads  ·  click to open", GREEN, 7000,
+                action=lambda: os.startfile(path) if IS_WINDOWS else None))
+        elif kind == "sent":
+            self._finish_file_alert()
+            self._when_free(lambda: self.show_alert("file", f"Sent {short} ✓", f"to {info['to_name']}", GREEN, 3000))
+        elif kind == "declined":
+            self._finish_file_alert()
+            why = "isn't accepting files from you yet" if info.get("why") == "not_friend" else (
+                "didn't accept it" if info.get("why") != "size" else "can't take a file that big")
+            self._when_free(lambda: self.show_alert("file", f"{info.get('to_name') or 'They'} {why}", short,
+                                                    ORANGE, 3500))
+        elif kind == "failed":
+            self._finish_file_alert()
+            self._when_free(lambda: self.show_alert("low", f"{short} not sent" if nm else "File", info.get("msg", ""),
+                                                    RED, 3500))
+
+    def _finish_file_alert(self):
+        if self.mode == "alert" and self.alert and self.alert[0] == "file":
+            self.alert_timer.stop()
+            self.mode = "compact"
+            self.animate(keep_fade=True)
+
+    def shelf_menu(self, f, gpos):
+        from PySide6.QtWidgets import QMenu
+        menu = QMenu(self)
+        fr = self.friends()
+        if fr and self.files:
+            sub = menu.addMenu("Send to a friend")
+            for x in fr:
+                sub.addAction(x["name"], lambda x=x: self.send_file_to(x["code"], x["name"], f))
+        rm = menu.addAction("Remove from shelf")
+        act = menu.exec(gpos)
+        if act is rm:
+            if f in self.shelf:
+                self.shelf.remove(f)
+                self._save_shelf()
+                self.animate()
 
     # ── updates + announcements ──────────────────────────────────────────
     def _when_free(self, fn):
@@ -2505,7 +2754,7 @@ class Island(QWidget):
         t = (t or "").strip()
         tl = t.lower()
         rows, fr = [], self.friends()
-        words = ("call", "video", "message", "msg", "text", "friend", "chat")
+        words = ("call", "video", "message", "msg", "text", "friend", "chat", "listen", "send", "file")
         cmd = next((w for w in words if tl == w or tl.startswith(w + " ")), None)
         rest = tl[len(cmd):].strip() if cmd else tl
         if not full and not cmd:
@@ -2514,13 +2763,32 @@ class Island(QWidget):
             match = [f for f in fr if not rest or rest in f["name"].lower()]
         for f in match[:5]:
             last = self.last_msgs.get(f["code"])
-            if cmd not in ("message", "msg", "text", "chat"):
+            if cmd in (None, "call", "video", "friend"):
                 rows.append({"kind": "fcall", "title": f"Video call {f['name']}", "target": f["code"],
                              "name": f["name"], "sub": "Dynamic Island call  ·  " + CALL.pretty_code(f["code"])})
-            if cmd not in ("call", "video"):
+            for fid, i in (self.files.pending_from(f["code"]) if self.files else []):
+                rows.insert(0, {"kind": "faccept", "title": f"Accept {i['name']} from {f['name']}",
+                                "target": fid, "name": f["name"], "sub": TOG.human_size(i["size"])})
+            inv = self.listen.pending_invite(f["code"]) if self.listen else None
+            if inv:
+                rows.insert(0, {"kind": "fjoin", "title": f"Join {f['name']}'s music", "target": f["code"],
+                                "name": f["name"], "sub": f"{inv[1]}  ·  {inv[2]}" if inv[1] else "Listen together"})
+            if cmd in (None, "message", "msg", "text", "chat", "friend") and cmd not in ("call", "video"):
                 rows.append({"kind": "fmsg", "title": f"Message {f['name']}", "target": f["code"],
                              "name": f["name"], "sub": ((("You: " if last[1] else "") + last[0]) if last
                                                         else "Pops up in their island")})
+            if (full and cmd is None) or cmd == "listen":
+                if self.listen and self.listen.with_code(f["code"]):
+                    rows.append({"kind": "flisten_stop", "title": f"Stop listening with {f['name']}",
+                                 "target": f["code"], "name": f["name"], "sub": "Listening together now"})
+                elif not inv:
+                    now = self.host_now()
+                    rows.append({"kind": "flisten", "title": f"Listen together with {f['name']}",
+                                 "target": f["code"], "name": f["name"],
+                                 "sub": (f"Share {now['title']}" if now else "Play a song, then invite them")})
+            if (full and cmd is None) or cmd in ("send", "file"):
+                rows.append({"kind": "fsend", "title": f"Send a file to {f['name']}", "target": f["code"],
+                             "name": f["name"], "sub": "Up to 500 MB  ·  straight to their laptop"})
         if full or cmd:
             if CALL.looks_like_code(t) and CALL.norm_code(t) != pref("my_code") \
                     and CALL.norm_code(t) not in {f["code"] for f in fr}:
@@ -2654,6 +2922,29 @@ class Island(QWidget):
 
     def on_phone(self, ev):
         t = ev.get("t")
+        if t == "file_chunk":
+            if self.files:
+                self.files.on_chunk(ev.get("from", ""), ev.get("id", ""), int(ev.get("seq", -1)), ev.get("b64", ""))
+            return
+        if t == "data":
+            code, dd = ev.get("from", ""), ev.get("d") or {}
+            known = code in {f["code"] for f in self.friends()}
+            name = self.friend_name(code, "") if known else ""
+            kind = str(dd.get("t", ""))
+            if kind.startswith("listen_") and self.listen:
+                self.listen.on_data(code, dd, name)
+            elif kind.startswith("file_") and self.files:
+                self.files.on_data(code, dd, name)
+            return
+        if t == "data_failed":
+            tag, to = ev.get("tag", ""), ev.get("to", "")
+            if self.files:
+                self.files.on_failed(to, tag)
+            if tag == "listen_invite":
+                self.show_alert("low", f"{self.friend_name(to)} is offline", "Their island isn't open", ORANGE, 3000)
+            return
+        if t == "data_sent":
+            return
         if t == "ring":
             code = ev.get("from", "")
             known = code in {f["code"] for f in self.friends()}
@@ -3032,7 +3323,10 @@ class Island(QWidget):
             return
         pos = max(0.0, min(dur - 0.5, frac * dur))
         app = self.m["key"][2] if self.m.get("key") else None
-        self.media.control("seek", pos, app=app)
+        if self.listen and self.listen.guest_control("seek", pos):
+            app = None                           # the host seeks; everyone follows
+        else:
+            self.media.control("seek", pos, app=app)
         if self._spotify_ready() and app and "spotify" in str(app).lower():
             self.spotify.seek(pos)           # Spotify's own API too, in case Windows' seek is ignored
         self.pos_base, self.pos_stamp = pos, time.monotonic()
@@ -4004,9 +4298,7 @@ class Island(QWidget):
         if e.button() == Qt.MouseButton.RightButton and self.mode == "expanded":
             for i, (rect, f) in enumerate(self._shelf_rects):
                 if rect.contains(e.position()):
-                    self.shelf.remove(f)               # right-click a shelf file to remove it
-                    self._save_shelf()
-                    self.animate()
+                    self.shelf_menu(f, e.globalPosition().toPoint())   # send to a friend / remove
                     return
         if e.button() == Qt.MouseButton.RightButton and self.menu:
             self.menu.popup(e.globalPosition().toPoint())
@@ -4141,7 +4433,7 @@ class Island(QWidget):
             self.animate()
             return
         if rect and rect.contains(e.position()):
-            self.media.control(name)
+            self._media_control(name)
             if name == "toggle" and self.m:  # instant feedback
                 self.pos_base, self.pos_stamp = self.cur_pos(), time.monotonic()
                 self.m["playing"] = not self.m["playing"]
@@ -4678,7 +4970,10 @@ class Island(QWidget):
             p.setFont(f2)
             p.setPen(DIM)
             p.drawText(QRectF(tx, art.top() + 31, tw, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                       QFontMetrics(f2).elidedText(self.m["artist"], Qt.TextElideMode.ElideRight, int(tw)))
+                       QFontMetrics(f2).elidedText(self.m["artist"] + (
+                           "  ·  with " + ", ".join(n for n in self.listen.partners() if n)
+                           if self.listen and any(self.listen.partners()) else ""),
+                           Qt.TextElideMode.ElideRight, int(tw)))
             if self.timer:
                 f4 = font(13, QFont.Weight.DemiBold)
                 label = X.fmt_duration(self._timer_value())
@@ -4959,6 +5254,10 @@ class Island(QWidget):
                 p.setPen(FG)
                 p.setFont(font(13, QFont.Weight.DemiBold))
                 p.drawText(rect, Qt.AlignmentFlag.AlignCenter, res.get("day", ""))
+        elif kind in ("flisten", "flisten_stop", "fjoin"):
+            self._tile(p, rect, "♫" if kind != "flisten_stop" else "■", QColor(255, 55, 95))
+        elif kind in ("fsend", "faccept"):
+            self._tile(p, rect, "↑" if kind == "fsend" else "↓", QColor(90, 200, 250))
         elif kind == "fcall":
             self._tile(p, rect, "", QColor(48, 196, 89))
             self._draw_camera_icon(p, rect.center(), 15, FG)
@@ -5070,6 +5369,12 @@ class Island(QWidget):
             self._draw_bubble_icon(p, circle.center(), 15, color)
         elif kind == "news":
             self._draw_megaphone(p, circle.center(), 16, color)
+        elif kind == "listen":
+            p.setPen(color)
+            p.setFont(font(16, QFont.Weight.Bold))
+            p.drawText(circle, Qt.AlignmentFlag.AlignCenter, "♫")
+        elif kind == "file":
+            self._draw_arrow_icon(p, circle.center(), 14, color)
         elif kind == "update":
             c = circle.center()
             p.setPen(QPen(color, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
@@ -5588,6 +5893,14 @@ def main():
         island.phone = phone
         phone.event.connect(island.on_phone)
         island.start_phone()
+        listen = TOG.Listen(phone.send_obj, island.host_now, island._host_control, island._spotify_ready,
+                            island.make_engine, log)
+        listen.event.connect(island.on_listen)
+        island.listen = listen
+        files = TOG.Files(phone, lambda c: c in {f["code"] for f in island.friends()},
+                          os.path.join(os.path.expanduser("~"), "Downloads", "Dynamic Island"), log)
+        files.event.connect(island.on_files)
+        island.files = files
     gemini = AI.Gemini(lambda: pref("gemini_key"), log, lambda: pref("ai_speed"))
     island.ai = gemini
     updater = UPD.Updater(APP_VERSION, log)

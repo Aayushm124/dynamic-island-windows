@@ -25,6 +25,8 @@ in a little pill at the top of your screen.
 | 🔎 **Search anything** | `Ctrl+Alt+Space`: apps, files, maths, websites, songs - even play a song on YouTube or Spotify without opening it. |
 | ✨ **Gemini AI** | Ask anything from the island. It knows the song that's playing and what you copied: *"what does this song mean?"*, *"summarise what I copied"*. Live lyric translation into English or Hindi. |
 | 📞 **Video calls & messages** | Call or message other Dynamic Island users with a friend code. Laptop to laptop, encrypted. |
+| 🎧 **Listen together** | Invite a friend and hear the same song at the same moment - on their Spotify or right in their island. Pause, skip and seek stay in sync. |
+| 📁 **Send files to friends** | Up to 500 MB, laptop to laptop, straight into their Downloads and file shelf. |
 | 📺 **Video in the island** | Leave a YouTube tab and the video keeps playing inside the island. |
 | ❄️ **Themes that follow the seasons** | Snow that settles on the clock (and a tiny snowplow that clears it), Diwali diyas and fireworks, Holi colours, monsoon rain, night stars. |
 | 🎧 **Earbuds battery** | Connect Bluetooth earbuds and see their battery, with low-battery warnings. |
@@ -38,6 +40,9 @@ in a little pill at the top of your screen.
 <p align="center">
   <img src="docs/gemini.png" width="49%" alt="Gemini answering a question about the song">
   <img src="docs/calls.png" width="49%" alt="Calling and messaging a friend">
+</p>
+<p align="center">
+  <img src="docs/together.png" width="60%" alt="Listen together and sending a file to a friend">
 </p>
 
 ## Install
@@ -118,6 +123,7 @@ Everyone's island then offers the update.
 | `island_video.py` | YouTube video inside the island |
 | `island_devices.py` | Earbuds battery and Mirror |
 | `island_update.py` | One-click updates and announcements |
+| `island_together.py` | Listen together and sending files |
 | `announcements.json` | Messages shown to every island |
 
 ## Contributing

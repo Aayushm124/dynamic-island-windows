@@ -91,6 +91,19 @@ Then Ctrl+Alt+F > "Video call Riya" or "Message Riya". You can also just type th
 - Right-click > Calls & messages: add/remove friends, change your name, copy your code, or turn
   calls & messages off completely.
 
+## Listen together
+Play a song, press Ctrl+Alt+F and pick "Listen together with Riya". Riya's island asks her to join;
+once she clicks, she hears the same song at the same moment:
+- on her own Spotify, if she has Premium and connected Spotify in the island, or
+- otherwise from YouTube, playing inside her island (with lyrics).
+Play, pause, skip and seek stay in sync - and her island's buttons control the music for both of you.
+The open island shows "with Riya". Stop: Ctrl+Alt+F > "Stop listening with Riya".
+
+## Send files to friends
+Ctrl+Alt+F > "Send a file to Riya" (or right-click a file on the shelf > Send to a friend).
+Riya's island asks her to accept; the file goes laptop to laptop (up to 500 MB) into
+Downloads\Dynamic Island and onto her file shelf. Only people in your friends list can send you files.
+
 ## Winter snowplow
 In the winter theme, snow slowly piles up along the bottom of the island. When it gets deep, a
 little snowplow (blinking light and all) drives in from one end, pushes the snow off and leaves

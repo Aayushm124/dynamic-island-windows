@@ -145,6 +145,14 @@ function setupConn(c2){
       ringTimer = setTimeout(() => { if (!t0) endCall("failed"); }, 30000);
     }
     else if (d.t === "cam") { $("remote").style.opacity = d.on ? 1 : 0; note(d.on ? "" : "Camera off"); }
+    else if (d.t === "file_chunk") {
+      // file pieces go to Python as base64 (console lines carry text only)
+      const u8 = d.data instanceof Uint8Array ? d.data : new Uint8Array(d.data || []);
+      let bin = ""; for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+      emit({t: "file_chunk", from, id: d.id, seq: d.seq, b64: btoa(bin)});
+    }
+    else if (typeof d.t === "string" && (d.t.startsWith("listen_") || d.t.startsWith("file_")))
+      emit({t: "data", from, d});              // listen-together + file-transfer messages: Python handles them
   });
   c2.on("close", () => { if (conns[from] === c2) delete conns[from]; });
   c2.on("error", () => { if (conns[from] === c2) delete conns[from]; });
@@ -161,6 +169,24 @@ function sendData(to, obj, onFail, onSent){
   pending[to] = fail;
   c2.on("open", () => { ok = true; delete pending[to]; c2.send(obj); if (onSent) onSent(); });
   setTimeout(fail, 12000);
+}
+function sendObj(to, obj, tag){
+  sendData(to, obj, () => emit({t: "data_failed", to, tag: tag || obj.t}), () => emit({t: "data_sent", to, tag: tag || obj.t}));
+}
+// one piece of a file; returns how much is still waiting to go out, so Python can pace itself
+function sendChunk(to, id, seq, b64){
+  const c2 = conns[to];
+  if (!c2 || !c2.open) return -1;
+  const bin = atob(b64), u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  c2.send({t: "file_chunk", id, seq, data: u8});
+  return buffered(to);
+}
+function buffered(to){
+  const c2 = conns[to];
+  if (!c2 || !c2.open) return -1;
+  const dc = c2.dataChannel || c2._dc;
+  return (dc ? dc.bufferedAmount : 0) + ((c2.bufferSize || 0) * 16300);
 }
 function sendMsg(to, text, id){
   sendData(to, {t: "msg", text, name: myName}, () => emit({t: "msg_failed", to, id}), () => emit({t: "msg_sent", to, id}));
@@ -464,6 +490,9 @@ class Phone(QObject):
         if t == "cam_log":
             self.log(f"call: {ev.get('msg')}")
             return
+        if t == "file_chunk":
+            self.event.emit(ev)
+            return
         if t not in ("online",):
             self.log(f"call: {ev}" if t not in ("msg",) else f"call: message from {ev.get('from')}")
         self.event.emit(ev)
@@ -496,6 +525,26 @@ class Phone(QObject):
 
     def hangup(self):
         self._js("hangup(false)")
+
+    def send_obj(self, code, obj, tag=""):
+        """Send a small JSON message (listen together, file offers) to a friend's island."""
+        self._js(f"sendObj({json.dumps(code)}, {json.dumps(obj)}, {json.dumps(tag)})")
+
+    def send_chunk(self, code, fid, seq, data, cb):
+        """Send one piece of a file; cb(bytes still queued, or -1 if the connection is gone)."""
+        import base64
+        b64 = base64.b64encode(data).decode("ascii")
+        if self._loaded:
+            self.win.view.page().runJavaScript(
+                f"sendChunk({json.dumps(code)}, {json.dumps(fid)}, {int(seq)}, '{b64}')", 0, cb)
+        else:
+            cb(-1)
+
+    def buffered(self, code, cb):
+        if self._loaded:
+            self.win.view.page().runJavaScript(f"buffered({json.dumps(code)})", 0, cb)
+        else:
+            cb(-1)
 
     def send(self, code, text, msg_id=0):
         self._js(f"sendMsg({json.dumps(code)}, {json.dumps(text)}, {int(msg_id)})")
