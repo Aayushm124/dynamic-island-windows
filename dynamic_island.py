@@ -1739,6 +1739,12 @@ class Island(QWidget):
         self.hovering = True
         if self.mode in ("search", "video", "mirror", "ring", "call"):
             return
+        if self.mode == "alert" and self.alert_action:
+            # a clickable alert (install update, join, accept a file...): keep it while you aim for it
+            self.alert_timer.stop()
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.update()
+            return
         self.collapse_timer.stop()
         if self.mode != "expanded":
             self.alert_timer.stop()
@@ -1752,6 +1758,11 @@ class Island(QWidget):
     def leaveEvent(self, e):
         self.hovering = False
         self.pressed = None
+        self.unsetCursor()
+        if self.mode == "alert" and self.alert_action:
+            self.alert_timer.start(4000)        # you moved away: let it go after a moment
+            self.update()
+            return
         if self.mode != "search":
             self.collapse_timer.start()
 
@@ -2611,6 +2622,9 @@ class Island(QWidget):
             self._later.append(fn)
 
     def on_update(self, info, manual=False):
+        if getattr(self, "_manual_check", False):  # "Check for updates" from the menu: just install
+            self._manual_update_found(info)
+            return
         self.update_info = info
         if not manual and pref("update_skip") == info["version"]:
             return
@@ -2654,6 +2668,12 @@ class Island(QWidget):
             self._manual_check = self._downloading = False
             self._when_free(lambda: self.show_alert("low", "Update", msg, RED, 4000))
 
+    def _manual_update_found(self, info):
+        if getattr(self, "_manual_check", False):
+            self._manual_check = False
+            self.update_info = info
+            self.install_update()
+
     def on_up_to_date(self, latest):
         if getattr(self, "_manual_check", False):
             self._manual_check = False
@@ -2663,7 +2683,7 @@ class Island(QWidget):
         self._manual_check = True
         if self.update_info and UPD.newer(self.update_info["version"], APP_VERSION):
             self._manual_check = False
-            self.on_update(self.update_info, manual=True)
+            self.install_update()            # you asked from the menu: install it right away
             return
         self.show_alert("update", "Checking for updates…", "", BLUE, 8000)
         self.updater.check()
@@ -4306,6 +4326,7 @@ class Island(QWidget):
         if e.button() == Qt.MouseButton.LeftButton and self.mode == "alert" and self.alert_action:
             act = self.alert_action
             self.alert_timer.stop()
+            self.unsetCursor()
             self._end_alert()
             act()
             return
@@ -5334,6 +5355,12 @@ class Island(QWidget):
         if not self.alert:
             return
         kind, title, sub, color = self.alert
+        if self.alert_action and self.hovering:     # clickable: light up so it's clear you can click it
+            p.save()
+            p.setPen(QPen(QColor(color.red(), color.green(), color.blue(), 170), 1.6))
+            p.setBrush(QColor(255, 255, 255, 14))
+            p.drawRoundedRect(r.adjusted(1.5, 1.5, -1.5, -1.5), (r.height() - 3) / 2, (r.height() - 3) / 2)
+            p.restore()
         cy = r.center().y()
         if kind == "music":
             art = QRectF(r.left() + 8, r.top() + 8, r.height() - 16, r.height() - 16)
