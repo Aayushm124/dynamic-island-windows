@@ -1,0 +1,169 @@
+# Dynamic Island for Windows
+
+A pill at the top-center of your screen, like the iPhone's Dynamic Island.
+
+## Setup (one time)
+1. Install Python 3.10+ from python.org (tick "Add Python to PATH").
+2. Open a terminal in this folder and run:
+       pip install -r requirements.txt
+3. Start it:
+       pythonw dynamic_island.py        (no console window)
+       python dynamic_island.py --demo  (fake music, to try the UI)
+
+## Using it
+- Hover over the pill to expand it. Music controls work with Spotify, YouTube in
+  Chrome/Edge, Windows Media Player, and other apps that show in Windows' volume flyout.
+- Right-click the pill (or its tray icon) to choose "Start with Windows" or Quit.
+- It always stays on top. If you'd like it to hide behind maximized or full-screen windows,
+  turn that on in right-click > Theme > "Hide behind maximized windows" / "Hide during full-screen apps".
+
+## Themes and looks  (right-click the island > Theme)
+- Auto picks a theme by date and weather: snow in Dec-Jan or when it snows,
+  diya + sparks around Diwali, colour clouds on Holi, rain when it's raining,
+  stars late at night.
+- Winter: snow falls, settles on the clock digits and piles up; hover shakes it off.
+- Monsoon: rain and droplets on the glass; hover wipes them away.
+- Diwali: a flickering diya, rising sparks and fireworks when a new song starts.
+- Glow (Theme > Glow): style Beat pulse / Beat ripple (from the edges or the artwork) /
+  Steady / Breathing / Rainbow / Edge sweep, beat sensitivity,
+  colour Album / Theme / any colour you pick, Soft / Medium / Strong, and
+  "Glow even when no music plays".
+- Also in that menu: Glass style, Karaoke lyrics,
+  Dim at night, Battery saver (calmer effects when unplugged).
+
+## Video in island (YouTube)
+Turn it on: right-click > Theme > "Video in island when I leave YouTube" (or Ctrl+Alt+Y).
+While a YouTube video plays in Chrome/Edge, switch to another tab or app and the video
+continues inside the island from the same second (the tab pauses). Switch back to the
+YouTube tab and the video carries on there. In the island: ↩ jumps back to the tab,
+✕ closes it. Some videos can't be played outside YouTube; the island will say so.
+
+## Handy extras
+- Timer / stopwatch: search "timer 5m", "10 min timer", "stopwatch"; type "stop" to cancel.
+- Weather: shown next to the clock (set WEATHER_CITY at the top of the file to pick a city).
+- Volume and brightness keys show a bar in the island.
+- Downloads from Chrome/Edge/Firefox show progress; click "Download complete" to open the folder.
+  Downloads somewhere other than your Downloads folder? Add it to DOWNLOAD_FOLDERS.
+- Clipboard history: Ctrl+Alt+V. Enter pastes into the app you were using; Ctrl+Enter just copies.
+  Kept in memory only, and items password managers mark as private are skipped.
+- File shelf: drag files onto the island to park them, drag them out later.
+  Click a file to open it, right-click to remove it, x clears the shelf.
+- Calendar: right-click > Calendar… and paste your calendar's private iCal (.ics) link
+  for "In 5 min" reminders and the next meeting in the hover view.
+
+## Keyboard shortcuts (work from any app)
+Change any of them: right-click the island > Shortcuts…
+- Ctrl+Alt+I  show / hide the island
+- Ctrl+Alt+O  keep it open (press again to let it close)
+- Ctrl+Alt+G  ask Gemini
+- Ctrl+Alt+R  mirror (camera)
+- Ctrl+Alt+F  call or message a friend
+- Ctrl+Alt+]  lyrics late? bring them sooner (each press = 0.25 s)
+- Ctrl+Alt+[  lyrics early? delay them
+  The timing you choose is remembered.
+Clicking the tray icon also shows / hides it.
+
+## Search
+Press Ctrl+Alt+Space (or double-click the island) and start typing:
+- apps: "chr" -> Google Chrome, "vsc" -> Visual Studio Code
+- files and folders in Desktop, Documents, Downloads, Pictures, Music, Videos, OneDrive
+- maths: 12*7+3, 2^10, 45 x 3  (Enter copies the answer)
+- websites: youtube.com opens it, anything else searches Google
+- songs: type "play kesariya", or while music is playing just type a song name.
+  "Play" pauses the current song and plays the top YouTube result;
+  "Find on Spotify" opens that search in Spotify. Lyrics switch automatically.
+Up/Down to pick, Enter to open, Ctrl+Enter opens the file's folder, Esc to close.
+Add more folders (like another drive) in EXTRA_SEARCH_FOLDERS at the top of the file.
+
+## Video calls & messages (between Dynamic Island users)
+Press Ctrl+Alt+F. The top row shows YOUR friend code (like K7Q-2MX) - press Enter to copy it and
+send it to a friend. Add theirs with "Add a friend" (or just type their code in the box).
+Then Ctrl+Alt+F > "Video call Riya" or "Message Riya". You can also just type their name in search.
+
+- Incoming call: the island rings with their name - green to answer, red to decline.
+- In a call: mute, camera off, bigger/smaller, hang up (buttons show when you move the mouse).
+- Webcam: right-click > Calls & messages > Camera and pick it (also used by Mirror). In a call,
+  the switch-camera button (shown when you have 2+ cameras) swaps live and is remembered.
+- Messages pop up in the island; click one to reply.
+- Calls go straight from laptop to laptop and are encrypted (WebRTC). If a network blocks direct
+  connections, the free PeerJS relay carries the encrypted call. Your friend must have the island
+  running to get calls and messages.
+- Right-click > Calls & messages: add/remove friends, change your name, copy your code, or turn
+  calls & messages off completely.
+
+## Winter snowplow
+In the winter theme, snow slowly piles up along the bottom of the island. When it gets deep, a
+little snowplow (blinking light and all) drives in from one end, pushes the snow off and leaves
+through the other end. Hovering the island still shakes the snow off too.
+
+## Earbuds battery
+Connect your Bluetooth earbuds/headphones: the island shows their name and battery %
+(green / orange / red). It warns you at 20% and 10%, and says when they disconnect.
+Type "earbuds" or "battery" in search any time to see the level.
+The % is the same one Windows shows in Settings > Bluetooth & devices; if Windows doesn't
+show a % for your earbuds, the island can't either (it still shows connect / disconnect).
+
+## Mirror
+Ctrl+Alt+R (or search "mirror", or right-click > Mirror) turns the island into a mirror,
+so you can check how you look before a video call. The camera is only on while it's open
+("Camera on" shows in the corner). Close with the X or Ctrl+Alt+R; it also turns off by
+itself after 3 minutes.
+
+## Gemini AI
+One-time setup: right-click the island > Gemini AI > Connect Gemini… > "Get a free key".
+Sign in with Google, click Create API key, copy it, paste it, Connect. The key stays on your PC.
+
+Ask: press Ctrl+Alt+G, or type a question in search (Ctrl+Alt+Space) and pick "Ask Gemini".
+Start with "?" to skip the normal search results. The answer appears inside the island.
+Type again to ask a follow-up, scroll for long answers, Copy, New chat, or Esc to close.
+
+It knows what's going on, so you don't have to explain:
+- "what does this song mean?" / "translate this line": it gets the song, the artist and its lyrics.
+- "summarise what I copied" / "reply to this politely": it reads your clipboard.
+- "what do I have tomorrow?": it reads your calendar (if you connected one).
+
+Translate lyrics: right-click > Gemini AI > Translate lyrics:
+- Show translation under the lyrics: the open island shows the meaning under each line.
+- Show translation instead of the lyrics: the small pill sings in the translated language.
+- Into English or Into Hindi. Each song is translated once and remembered.
+
+Speed: right-click > Gemini AI > "Fast answers" (default, Flash-Lite, starts in about a second)
+or "Smarter answers" (Flash, a bit slower, better for hard questions).
+
+Free keys have a daily limit. If it's reached, the island says so; try again later.
+
+## Spotify search inside the island (Premium)
+One-time setup: right-click the island > Connect Spotify… and follow the steps
+(create a free app at developer.spotify.com/dashboard with the Redirect URI
+http://127.0.0.1:8888/callback, tick Web API, paste the Client ID, log in).
+Then:
+- Ctrl+Alt+P (or the magnifier next to the music controls) - type a song, Enter plays it
+  in your Spotify app, Ctrl+Enter adds it to the queue.
+- While music plays, Ctrl+Alt+Space also shows Spotify songs at the top.
+If Spotify isn't open, the island opens it and starts the song.
+
+## Moving it
+Drag the island anywhere, even to another monitor. It remembers the spot.
+Drag it near the top-center to snap it back, or right-click > Reset position.
+
+## Jump to any part of the song
+Hover the island, then click or drag the progress bar. Works for Spotify, YouTube in the browser
+and most players. If Spotify ignores it, connect Spotify (right-click > Connect Spotify…) and
+the island seeks through Spotify directly.
+
+## Lyrics
+While a song plays, the pill shows live synced lyrics from LRCLIB (free, needs internet).
+If a song has no synced lyrics, you get the sound bars instead.
+Works best with the Spotify app. If lyrics run early or late, change LYRICS_OFFSET.
+
+## Customize
+Edit the settings block at the top of dynamic_island.py: shortcuts, lyrics on/off, sizes, colours, the
+24-hour clock, the bounce amount and how long alerts stay open.
+
+## Make a standalone .exe
+Double-click build_exe.bat. When it finishes, DynamicIsland.exe is in the dist folder.
+Copy it anywhere (e.g. C:\DynamicIsland) and double-click to run - no Python needed.
+Right-click the island > Start with Windows to launch it at startup.
+
+## Credits
+Calls use PeerJS (peerjs.com, MIT licence), included as peerjs.min.js.

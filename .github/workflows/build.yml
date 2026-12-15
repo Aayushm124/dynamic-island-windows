@@ -1,0 +1,40 @@
+name: Build DynamicIsland.exe
+
+# Runs when you push a version tag (v1.0.0, v1.1.0, ...) or when you press
+# "Run workflow" on the Actions tab. A tag also publishes a GitHub Release
+# with DynamicIsland.exe attached, so people can download it.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Build the app
+        shell: cmd
+        run: build_exe.bat
+
+      - name: Keep the .exe as a download on this run
+        uses: actions/upload-artifact@v7
+        with:
+          name: DynamicIsland
+          path: dist/DynamicIsland.exe
+
+      - name: Publish a release (version tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/DynamicIsland.exe
+          generate_release_notes: true

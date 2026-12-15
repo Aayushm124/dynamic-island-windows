@@ -1,0 +1,16 @@
+PySide6>=6.5
+psutil>=5.9
+truststore>=0.9
+certifi
+icalendar>=5
+recurring-ical-events>=2
+tzdata
+winrt-runtime ; sys_platform == "win32"
+winrt-Windows.Foundation ; sys_platform == "win32"
+winrt-Windows.Media.Control ; sys_platform == "win32"
+winrt-Windows.Storage.Streams ; sys_platform == "win32"
+pycaw ; sys_platform == "win32"
+comtypes ; sys_platform == "win32"
+screen-brightness-control ; sys_platform == "win32"
+pywin32 ; sys_platform == "win32"
+wmi ; sys_platform == "win32"

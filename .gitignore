@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+.venv/
+venv/
+
+# personal settings never belong in the repo (they live in %APPDATA%\DynamicIsland anyway)
+island_settings.json
+island_log.txt
+lyric_translations.json
