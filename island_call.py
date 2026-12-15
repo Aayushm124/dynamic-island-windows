@@ -296,10 +296,15 @@ function note(t){ $("note").textContent = t || ""; }
 function wire(c2){
   call = c2;
   c2.on("stream", s => {
-    $("remote").srcObject = s; document.body.classList.remove("alone"); note("");
+    const v = $("remote");
+    if (v.srcObject !== s) v.srcObject = s;
+    v.muted = false;
+    const p = v.play(); if (p && p.catch) p.catch(e => emit({t: "cam_log", msg: "remote video play: " + (e.name || e)}));
+    document.body.classList.remove("alone"); note("");
     clearTimeout(ringTimer);
     if (!t0) { t0 = Date.now(); tick = setInterval(() => { const s2 = Math.floor((Date.now() - t0) / 1000);
-      $("sub").textContent = Math.floor(s2 / 60) + ":" + String(s2 % 60).padStart(2, "0"); }, 500); emit({t: "connected"}); }
+      $("sub").textContent = Math.floor(s2 / 60) + ":" + String(s2 % 60).padStart(2, "0"); }, 500); emit({t: "connected"});
+      startStats(c2); }
   });
   c2.on("close", () => { if (call === c2) endCall("ended"); });
   c2.on("error", e => { emit({t: "cam_log", msg: "call error: " + (e && (e.type || e.message) || e)}); if (call === c2) endCall("failed"); });
@@ -341,7 +346,59 @@ function hangup(quiet){
   if (callCode && call) sendData(callCode, {t: t0 ? "bye" : "cancel"});
   endCall(quiet ? "quiet" : "hangup");
 }
+// ── what's really happening on the line (logged, and used to help a struggling connection) ──
+let statsTimer = null, lastIn = null, eased = false, warned = false, statN = 0;
+function startStats(c2){
+  clearInterval(statsTimer); lastIn = null; eased = false; warned = false; statN = 0;
+  statsTimer = setInterval(async () => {
+    if (call !== c2 || !c2.peerConnection) { clearInterval(statsTimer); return; }
+    let r; try { r = await c2.peerConnection.getStats(); } catch (e) { return; }
+    const byId = {}; r.forEach(x => byId[x.id] = x);
+    let vin = null, vout = null, ain = null, pair = null;
+    r.forEach(x => {
+      if (x.type === "inbound-rtp" && x.kind === "video") vin = x;
+      if (x.type === "inbound-rtp" && x.kind === "audio") ain = x;
+      if (x.type === "outbound-rtp" && x.kind === "video") vout = x;
+      if (x.type === "candidate-pair" && (x.nominated || x.selected) && x.state === "succeeded") pair = x;
+    });
+    const lc = pair && byId[pair.localCandidateId], rc = pair && byId[pair.remoteCandidateId];
+    const relay = !!((lc && lc.candidateType === "relay") || (rc && rc.candidateType === "relay"));
+    const now = Date.now();
+    const kbps = (cur, prev) => prev && cur ? Math.round((cur.bytes - prev.bytes) * 8 / Math.max(1, cur.t - prev.t)) : 0;
+    const cur = {bytes: (vin && vin.bytesReceived) || 0, t: now};
+    const vinK = kbps(cur, lastIn); lastIn = cur;
+    const st = {t: "stats", relay, route: lc ? lc.candidateType + "/" + (rc ? rc.candidateType : "?") : "?",
+                video_in_kbps: vinK, frames_in: vin ? (vin.framesDecoded || 0) : 0,
+                size_in: vin && vin.frameWidth ? vin.frameWidth + "x" + vin.frameHeight : "",
+                codec: vin && vin.codecId && byId[vin.codecId] ? byId[vin.codecId].mimeType : "",
+                video_out_kbps: vout ? Math.round((vout.bytesSent || 0) * 8 / Math.max(1, (now - t0))) : 0,
+                limit: vout ? vout.qualityLimitationReason || "" : "",
+                audio_in: ain ? (ain.bytesReceived || 0) : 0};
+    statN++;
+    if (statN <= 3 || statN % 5 === 0) emit(st);         // log: first few, then every 20 s
+    // through the (slow) free relay, send a lighter picture so it can actually get through
+    if (relay && !eased) { eased = true; ease(c2, 350000, 2); emit({t: "cam_log", msg: "relayed call: sending lighter video"}); }
+    // still no picture after a while: say why, on screen
+    if (statN >= 3 && st.frames_in === 0 && !warned) {
+      warned = true;
+      note(relay ? "Video can't get through this network's relay - add your own relay: right-click the island > Calls & messages > Call relay"
+                 : "No video from them yet - their camera may be off or blocked");
+      emit({t: "cam_log", msg: "no video frames: " + JSON.stringify(st)});
+    }
+    if (st.frames_in > 0 && warned) { warned = false; note(""); }
+  }, 4000);
+}
+async function ease(c2, bps, scale){
+  try {
+    const snd = c2.peerConnection.getSenders().find(x => x.track && x.track.kind === "video");
+    if (!snd) return;
+    const p = snd.getParameters(); if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+    p.encodings[0].maxBitrate = bps; p.encodings[0].scaleResolutionDownBy = scale; p.encodings[0].maxFramerate = 20;
+    await snd.setParameters(p);
+  } catch (e) { emit({t: "cam_log", msg: "ease failed: " + (e.name || e)}); }
+}
 function endCall(why){
+  clearInterval(statsTimer);
   const had = !!(call || callCode);
   clearTimeout(ringTimer); clearInterval(tick);
   const secs = t0 ? Math.round((Date.now() - t0) / 1000) : 0;
@@ -489,6 +546,9 @@ class Phone(QObject):
                 return                      # still offline: don't fill the log while it retries
         if t == "cam_log":
             self.log(f"call: {ev.get('msg')}")
+            return
+        if t == "stats":
+            self.log("call stats: " + " ".join(f"{k}={v}" for k, v in ev.items() if k != "t"))
             return
         if t == "file_chunk":
             self.event.emit(ev)

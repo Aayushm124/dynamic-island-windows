@@ -23,7 +23,10 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 def prepare_webengine():
     """Call before QApplication: keep our player out of Windows' media controls, allow autoplay."""
     flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
-    extra = "--disable-features=HardwareMediaKeyHandling,MediaSessionService --autoplay-policy=no-user-gesture-required"
+    # software video decoding: some laptops' graphics drivers show other people's call video (and
+    # sometimes YouTube) as black inside Qt's browser engine; the CPU handles call-sized video easily
+    extra = ("--disable-features=HardwareMediaKeyHandling,MediaSessionService --autoplay-policy=no-user-gesture-required"
+             " --disable-accelerated-video-decode")
     os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (flags + " " + extra).strip()
     try:
         from PySide6.QtCore import QCoreApplication
