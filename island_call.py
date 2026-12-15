@@ -661,3 +661,21 @@ def fetch_relays(credentials_url, timeout=10):
         if isinstance(x, dict) and x.get("urls"):
             out.append({k: x[k] for k in ("urls", "username", "credential") if k in x})
     return out
+
+
+OPEN_RELAY_HOST = "staticauth.openrelay.metered.ca"
+OPEN_RELAY_SECRET = "openrelayprojectsecret"      # public: Metered's Open Relay, no account needed
+
+
+def open_relay(hours=24):
+    """Metered's free Open Relay (no account) - time-limited credentials made from its public shared
+    secret, the standard TURN REST way: username "<expiry>:<name>", password base64(HMAC-SHA1)."""
+    import time
+    import hmac
+    import base64
+    import hashlib
+    user = f"{int(time.time()) + hours * 3600}:dynamicisland"
+    cred = base64.b64encode(hmac.new(OPEN_RELAY_SECRET.encode(), user.encode(), hashlib.sha1).digest()).decode()
+    h = OPEN_RELAY_HOST
+    return {"urls": [f"turn:{h}:80", f"turn:{h}:80?transport=tcp", f"turn:{h}:443",
+                     f"turns:{h}:443?transport=tcp"], "username": user, "credential": cred}

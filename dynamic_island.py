@@ -2878,6 +2878,10 @@ class Island(QWidget):
         self.phone.set_relay(self._relays())
         self.phone.set_camera(pref("camera_name"))
         self.phone.start(pref("my_code"), pref("my_name") or default_name())
+        if not hasattr(self, "_relay_refresh"):       # relay passwords last a day: renew twice a day
+            self._relay_refresh = QTimer(self)
+            self._relay_refresh.timeout.connect(self._restart_phone_quietly)
+            self._relay_refresh.start(12 * 3600 * 1000)
         if not getattr(self, "_relay_fetching", False):
             self._relay_fetching = True
             threading.Thread(target=self._fetch_shared_relay, daemon=True).start()
@@ -2886,7 +2890,7 @@ class Island(QWidget):
         """Your own relay (menu) plus the project's shared relay, so calls get through blocked networks."""
         own = pref("relay")
         own = own if isinstance(own, list) else ([own] if own else [])
-        return own + (getattr(self, "_shared_relays", None) or [])
+        return own + (getattr(self, "_shared_relays", None) or []) + [CALL.open_relay()]
 
     def _fetch_shared_relay(self):
         try:
