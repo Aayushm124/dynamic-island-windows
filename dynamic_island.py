@@ -412,8 +412,27 @@ def _http_json(path, params):
         return json.loads(r.read().decode("utf-8"))
 
 
+class LyricsOffline(Exception):
+    """The lyrics site couldn't be reached at all (not the same as 'no lyrics for this song')."""
+
+
 def fetch_lyrics(title, artist, album="", duration=0):
-    """Returns [(seconds, line), ...] or [] if no synced lyrics were found."""
+    """Returns [(seconds, line), ...] or [] if no synced lyrics were found.
+    Raises LyricsOffline if lrclib.net couldn't be reached at all."""
+    reached, last_err = False, None
+
+    def ask(path, params):
+        nonlocal reached, last_err
+        try:
+            res = _http_json(path, params)
+            reached = True
+            return res
+        except urllib.error.HTTPError:
+            reached = True                      # the site answered (e.g. 404 = not found)
+            raise
+        except Exception as e:
+            last_err = e
+            raise
     t, a = _clean_title(title), _clean_artist(artist)
     if " - " in t and (not a or a.lower() not in t.lower().split(" - ")[1]):
         yt_artist, yt_title = t.split(" - ", 1)  # YouTube style "Artist - Song"
@@ -428,7 +447,7 @@ def fetch_lyrics(title, artist, album="", duration=0):
         if duration and 1 <= duration <= 3600:
             params["duration"] = int(round(duration))
         try:
-            rec = _http_json("get", params)
+            rec = ask("get", params)
             if rec.get("syncedLyrics"):
                 return parse_lrc(rec["syncedLyrics"])
         except Exception:
@@ -443,7 +462,7 @@ def fetch_lyrics(title, artist, album="", duration=0):
     attempts.append({"q": f"{a} {t}".strip()})
     for params in attempts:
         try:
-            results = _http_json("search", params)
+            results = ask("search", params)
         except Exception:
             continue
         synced = [r for r in results if r.get("syncedLyrics")]
@@ -452,6 +471,8 @@ def fetch_lyrics(title, artist, album="", duration=0):
         if duration:
             synced.sort(key=lambda r: abs((r.get("duration") or 0) - duration))
         return parse_lrc(synced[0]["syncedLyrics"])
+    if not reached:
+        raise LyricsOffline(repr(last_err))
     return []
 
 
@@ -1243,12 +1264,26 @@ class MediaWorker(QObject):
             return None
 
     async def _fetch_lyrics(self, key, title, artist, album, duration):
-        try:
-            lines = await self._loop.run_in_executor(None, fetch_lyrics, title, artist, album, duration)
-        except Exception:
-            lines = []
+        for attempt, wait in enumerate((0, 15, 45, 120)):
+            if wait:
+                await asyncio.sleep(wait)
+                if key != self._last_key:
+                    return                          # the song changed meanwhile
+            try:
+                lines = await self._loop.run_in_executor(None, fetch_lyrics, title, artist, album, duration)
+            except LyricsOffline as e:
+                log(f"lyrics: can't reach lrclib.net for '{title}' (try {attempt + 1}/4): {e}")
+                continue
+            except Exception as e:
+                log(f"lyrics: lookup failed for '{title}': {e!r}")
+                lines = []
+            if key == self._last_key:
+                self._lyrics = lines
+                if not lines:
+                    log(f"lyrics: none found for '{title}' by '{artist}'")
+            return
         if key == self._last_key:
-            self._lyrics = lines
+            self._lyrics = []
 
     async def _poll_forever(self):
         while True:
