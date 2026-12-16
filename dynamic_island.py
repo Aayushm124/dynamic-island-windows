@@ -74,6 +74,7 @@ import island_ai as AI     # noqa: E402  (Gemini: ask anything, song meaning, ly
 import island_devices as D  # noqa: E402  (earbuds battery, camera mirror)
 import island_call as CALL  # noqa: E402  (video calls + messages between island users)
 import island_update as UPD  # noqa: E402  (updates + announcements from GitHub)
+import island_remind as REM  # noqa: E402  ("remind me to ... at 5pm")
 import island_together as TOG  # noqa: E402  (listen together + send files to friends)
 
 # Use Windows' own certificate check for HTTPS (Spotify, lyrics, YouTube). Python's
@@ -1564,6 +1565,8 @@ class Island(QWidget):
         self.last_msgs = {}              # code -> (text, from_me, time)
         self._msg_queue = []
         self._later = []                 # alerts waiting until the island is free (updates, news)
+        self.reminders = REM.Reminders(os.path.join(DATA_DIR, "reminders.json"), log)
+        self._rem_rang = set()           # due reminders we've beeped for while the island was busy
         self.updater = self.news = None
         self.listen = None               # TOG.Listen
         self.files = None                # TOG.Files
@@ -2206,6 +2209,9 @@ class Island(QWidget):
                     and calc(t) is None:
                 self._sp_timer.start()
             tp = X.parse_timer(t)
+            rem_rows = self._reminder_rows(t)
+            if rem_rows:
+                tp = None                        # "remind me in 10 min" is a reminder, not a timer
             if tp == "stopwatch":
                 self.results.insert(0, {"kind": "stopwatch", "title": "Start stopwatch",
                                         "sub": "Counts up in the island"})
@@ -2218,6 +2224,8 @@ class Island(QWidget):
             tl = t.lower()
             if tl:
                 self.results[0:0] = self._friend_rows(t, full=False)
+            if rem_rows:
+                self.results[0:0] = rem_rows
             if tl and any(w.startswith(tl) for w in ("calendar", "today", "tomorrow", "events", "schedule",
                                                      "agenda", "classes", "meetings")) and len(tl) >= 3:
                 self.results[0:0] = self._calendar_rows(tl)
@@ -2237,7 +2245,7 @@ class Island(QWidget):
                                             "sub": "Connect them and the island shows their battery"})
             if len(t) >= 3 and calc(t) is None and not tp:
                 row = self._ai_row(t)
-                if AI.looks_like_question(t):
+                if AI.looks_like_question(t) and not rem_rows:
                     self.results.insert(0, row)
                 else:
                     idx = next((i for i, r in enumerate(self.results) if r["kind"] in ("web", "url")),
@@ -2331,6 +2339,18 @@ class Island(QWidget):
             self.add_friend(r.get("target", ""))
             return
         if kind == "lastmsg":
+            return
+        if kind == "remind":
+            r2 = self.reminders.add(r["when"], r["value"])
+            self.close_search(restore=False)
+            self.show_alert("remind", "Reminder set", REM.when_label(r["when"]), ORANGE, 2600)
+            log(f"reminders: added {r2['id']}")
+            return
+        if kind == "remitem":
+            self.reminders.remove(r["target"])
+            self._on_query(self.edit.text())     # refresh the list
+            return
+        if kind == "remhint":
             return
         if kind == "calrefresh":
             w = getattr(self, "cal_watcher", None)
@@ -2650,6 +2670,51 @@ class Island(QWidget):
                 self.shelf.remove(f)
                 self._save_shelf()
                 self.animate()
+
+    # ── reminders ────────────────────────────────────────────────────────
+    def _reminder_rows(self, t):
+        tl = t.lower().strip()
+        if len(tl) >= 4 and "reminders".startswith(tl) or tl in ("my reminders", "show reminders",
+                                                                  "list reminders", "reminder list"):
+            rows = [{"kind": "remitem", "title": x["text"], "target": x["id"],
+                     "sub": f"{REM.when_label(datetime.fromtimestamp(x['at']))}  ·  "
+                            f"{REM.in_label(datetime.fromtimestamp(x['at']))}  ·  Enter to delete"}
+                    for x in self.reminders.upcoming()]
+            return rows or [{"kind": "remhint", "title": "No reminders yet",
+                             "sub": "Type: remind me to call mom in 20 min"}]
+        parsed = REM.parse(t)
+        if not parsed:
+            return []
+        when, what = parsed
+        if when is None:
+            return [{"kind": "remhint", "title": f"Remind me: {what}" if what else "Remind me…",
+                     "sub": "Add when: in 20 min  ·  at 5pm  ·  tomorrow 9am  ·  on friday"}]
+        return [{"kind": "remind", "title": f"Remind me: {what or 'Reminder'}", "value": what,
+                 "when": when, "sub": f"{REM.when_label(when)}  ·  {REM.in_label(when)}  ·  press Enter"}]
+
+    def _check_reminders(self):
+        due = self.reminders.due()
+        if not due:
+            return
+        x = due[0]
+        free = self.isVisible() and self.mode in ("compact", "alert", "level")
+        if not free:                             # busy (call, search, fullscreen...): beep once, show later
+            if x["id"] not in self._rem_rang:
+                self._rem_rang.add(x["id"])
+                X.play_alarm(2)
+            return
+        late = time.time() - x["at"] > 120
+        sub = ("Was due " + REM.when_label(datetime.fromtimestamp(x["at"]))) if late and x.get("shows", 0) == 0 \
+            else "Click when done"
+        self.reminders.shown(x["id"])            # comes back in 5 min unless you click it
+        if x["id"] not in self._rem_rang:
+            X.play_alarm(3)
+        self._rem_rang.discard(x["id"])
+        self.alert_timer.stop()
+        self.mode = "compact"                    # let it replace a passing alert
+        self.show_alert("remind", x["text"], sub, ORANGE, 30000,
+                        action=lambda rid=x["id"]: self.reminders.remove(rid))
+        log(f"reminders: showing {x['id']} (time {x.get('shows', 0) + 1})")
 
     # ── updates + announcements ──────────────────────────────────────────
     def _when_free(self, fn):
@@ -3898,6 +3963,8 @@ class Island(QWidget):
             if self.mode == "expanded" and not self.pinned:
                 self.mode = "compact"
             self.show_alert("timer", "Time's up", X.nice_duration(total), ORANGE, 8000, action=lambda: None)
+        # reminders
+        self._check_reminders()
         # calendar
         todays = [e for e in self.events if e.get("all_day") and e["start"].date() <= now.date() < e["end"].date()]
         if todays and now.hour >= 8 and ("day", now.date()) not in self._event_alerted:
@@ -4955,6 +5022,22 @@ class Island(QWidget):
         p.drawLine(c, c + QPointF(s * 0.22, s * 0.05))
         p.restore()
 
+    def _draw_bell(self, p, c, s, color):
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        path = QPainterPath()
+        w, h = s * 0.78, s * 0.78
+        top = c.y() - h * 0.55
+        path.moveTo(c.x() - w / 2, c.y() + h * 0.28)
+        path.cubicTo(c.x() - w * 0.36, c.y() + h * 0.1, c.x() - w * 0.4, top, c.x(), top)
+        path.cubicTo(c.x() + w * 0.4, top, c.x() + w * 0.36, c.y() + h * 0.1, c.x() + w / 2, c.y() + h * 0.28)
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawEllipse(QPointF(c.x(), c.y() + h * 0.42), s * 0.1, s * 0.1)
+        p.drawEllipse(QPointF(c.x(), top - s * 0.04), s * 0.07, s * 0.07)
+        p.restore()
+
     def _draw_arrow_icon(self, p, c, s, color):
         p.save()
         p.setPen(QPen(color, max(1.4, s * 0.15), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
@@ -5327,6 +5410,9 @@ class Island(QWidget):
                 self._tile(p, rect, "♪", QColor(40, 40, 44))
         elif kind == "loading":
             self._tile(p, rect, "…", QColor(30, 185, 84))
+        elif kind in ("remind", "remitem", "remhint"):
+            self._tile(p, rect, "", ORANGE)
+            self._draw_bell(p, rect.center(), 15, QColor(255, 255, 255))
         elif kind in ("timer", "stopwatch", "timer_stop"):
             self._tile(p, rect, "", ORANGE if kind != "timer_stop" else RED)
             self._draw_clock_icon(p, rect.center(), 14, QColor(255, 255, 255))
@@ -5483,6 +5569,8 @@ class Island(QWidget):
             p.drawLine(c + QPointF(-6, 7.5), c + QPointF(6, 7.5))
         elif kind == "call":
             self._draw_camera_icon(p, circle.center(), 15, color)
+        elif kind == "remind":
+            self._draw_bell(p, circle.center(), 15, color)
         elif kind == "event":
             cal = QRectF(circle.center().x() - 7, circle.center().y() - 7, 14, 14)
             p.setPen(Qt.PenStyle.NoPen)
@@ -5499,6 +5587,10 @@ class Island(QWidget):
         ft = font(14, QFont.Weight.DemiBold)
         p.setFont(ft)
         title_w = QFontMetrics(ft).horizontalAdvance(title)
+        max_w = (r.right() - 18 - (circle.right() + 10)) * (0.62 if sub else 1.0)
+        if title_w > max_w:
+            title = QFontMetrics(ft).elidedText(title, Qt.TextElideMode.ElideRight, int(max_w))
+            title_w = QFontMetrics(ft).horizontalAdvance(title)
         p.drawText(QRectF(circle.right() + 10, cy - 11, title_w + 4, 22),
                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, title)
         if self.batt and kind in ("charge", "battery", "low"):

@@ -31,7 +31,7 @@ in a little pill at the top of your screen.
 | ❄️ **Themes that follow the seasons** | Snow that settles on the clock (and a tiny snowplow that clears it), Diwali diyas and fireworks, Holi colours, monsoon rain, night stars. |
 | 🎧 **Earbuds battery** | Connect Bluetooth earbuds and see their battery, with low-battery warnings. |
 | 🪞 **Mirror** | Check how you look before a call - the camera is only on while it's open. |
-| 🧰 **Handy extras** | Weather, calendar reminders (Google Calendar), timers, clipboard history, file shelf, download progress, volume & brightness bars. |
+| 🧰 **Handy extras** | Weather, reminders ("remind me to call mom at 5pm"), Google Calendar alerts, timers, clipboard history, file shelf, download progress, volume & brightness bars. |
 
 <p align="center">
   <img src="docs/themes.png" width="49%" alt="Seasonal themes">
@@ -118,6 +118,7 @@ Everyone's island then offers the update.
 |---|---|
 | `dynamic_island.py` | The island: window, drawing, music, search, menus |
 | `island_extras.py` | Themes and effects, weather, calendar, timers, downloads, volume |
+| `island_remind.py` | Reminders: understands "remind me ... in 20 min / at 5pm / tomorrow", keeps them across restarts |
 | `island_ai.py` | Gemini: questions, song context, lyric translation |
 | `island_call.py` | Video calls and messages (PeerJS / WebRTC) |
 | `island_video.py` | YouTube video inside the island |

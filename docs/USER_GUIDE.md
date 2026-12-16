@@ -51,6 +51,18 @@ YouTube tab and the video carries on there. In the island: ↩ jumps back to the
 - Calendar: right-click > Calendar… and paste your calendar's private iCal (.ics) link
   for "In 5 min" reminders and the next meeting in the hover view.
 
+## Reminders
+Open search (Ctrl+Alt+Space) and type what you want, then press Enter:
+- `remind me to call mom in 20 min`
+- `remind me at 5pm to submit the assignment`
+- `remind me tomorrow 9am gym` · `remind me tonight to call dad`
+- `remind me on friday at 3pm to pay rent` · `reminder dec 20 7:30pm pack bags`
+
+When it's time, the island beeps and shows the reminder. Click it when done; if you don't, it comes
+back after 5 minutes (up to 3 times). If you're in a call or searching, it waits until you're free.
+Type `reminders` to see them all; press Enter on one to delete it. Reminders survive restarts - one
+that came due while your PC was off shows up when the island starts.
+
 ## Keyboard shortcuts (work from any app)
 Change any of them: right-click the island > Shortcuts…
 - Ctrl+Alt+I  show / hide the island
