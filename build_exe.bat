@@ -11,7 +11,7 @@ echo  [2/2] Building DynamicIsland.exe ...
 python -m PyInstaller --noconfirm --clean --onefile --noconsole ^
   --name DynamicIsland --icon island.ico ^
   --collect-submodules winrt --hidden-import truststore --hidden-import certifi ^
-  --hidden-import island_extras --hidden-import island_video --hidden-import island_ai --hidden-import island_devices --hidden-import island_call --hidden-import island_update --hidden-import island_together --hidden-import island_remind --hidden-import psutil --add-data "peerjs.min.js;." --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtWebEngineWidgets --hidden-import PySide6.QtWebEngineCore --collect-submodules pycaw --collect-submodules screen_brightness_control ^
+  --hidden-import island_extras --hidden-import island_video --hidden-import island_ai --hidden-import island_devices --hidden-import island_call --hidden-import island_update --hidden-import island_together --hidden-import island_remind --hidden-import island_notify --hidden-import psutil --add-data "peerjs.min.js;." --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtWebEngineWidgets --hidden-import PySide6.QtWebEngineCore --collect-submodules pycaw --collect-submodules screen_brightness_control ^
   --hidden-import wmi --hidden-import pythoncom --collect-data tzdata --collect-all icalendar ^
   --collect-submodules recurring_ical_events --exclude-module tkinter ^
   dynamic_island.py

@@ -118,6 +118,7 @@ Everyone's island then offers the update.
 |---|---|
 | `dynamic_island.py` | The island: window, drawing, music, search, menus |
 | `island_extras.py` | Themes and effects, weather, calendar, timers, downloads, volume |
+| `island_notify.py` | Notifications from other apps (reads Windows' own notification list) and camera/mic dots |
 | `island_remind.py` | Reminders: understands "remind me ... in 20 min / at 5pm / tomorrow", keeps them across restarts |
 | `island_ai.py` | Gemini: questions, song context, lyric translation |
 | `island_call.py` | Video calls and messages (PeerJS / WebRTC) |

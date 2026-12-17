@@ -59,6 +59,21 @@ Hover the island to open it. While a song plays it opens on **Music**.
 - **Ctrl + scroll** over the island turns the volume up or down.
 - Next time you hover, it opens on Music again. With nothing playing, it opens straight on Home.
 
+## Notifications from your apps
+WhatsApp messages (and any app you switch on) show up in the island with a soft chime.
+- Hover a notification to read all of it, then **Open**, **Dismiss** or **Mute for 1 hour**.
+- The first time an app's notification arrives, the island offers to hide that app's Windows corner
+  pop-up so it shows only in the island. Undo it any time: right-click > Notifications.
+- Unread ones show as "2 new notifications" on the Home page; click it, or search `notifications`.
+- Right-click > Notifications: choose apps, hide the message text, turn the sound off.
+- How it works: Windows keeps your notifications in a list on your PC; the island reads that list.
+  Nothing is sent anywhere.
+
+## Camera and microphone dots
+A green dot in the pill means an app is using your camera, an orange dot your microphone.
+When the camera turns on, the island tells you which app. Hover and scroll up to Home to see
+who's using what. Turn them off in right-click > Notifications.
+
 ## Reminders
 Open search (Ctrl+Alt+Space) and type what you want, then press Enter:
 - `remind me to call mom in 20 min`

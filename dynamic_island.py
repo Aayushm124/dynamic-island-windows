@@ -58,7 +58,7 @@ import urllib.request
 from datetime import datetime, timedelta
 
 import psutil
-from PySide6.QtCore import (Qt, QTimer, QRectF, QPointF, QPoint, QSize, QEvent, QFileInfo, QMimeData, QUrl, Signal, QObject,
+from PySide6.QtCore import (Qt, QTimer, QRect, QRectF, QPointF, QPoint, QSize, QEvent, QFileInfo, QMimeData, QUrl, Signal, QObject,
                             QVariantAnimation, QEasingCurve)
 from PySide6.QtGui import (QConicalGradient, QDrag, QBrush, QActionGroup, QPalette, QPainter, QColor, QFont, QPainterPath, QPixmap, QImage,
                            QIcon, QAction, QFontMetrics, QPen, QGuiApplication,
@@ -75,6 +75,7 @@ import island_devices as D  # noqa: E402  (earbuds battery, camera mirror)
 import island_call as CALL  # noqa: E402  (video calls + messages between island users)
 import island_update as UPD  # noqa: E402  (updates + announcements from GitHub)
 import island_remind as REM  # noqa: E402  ("remind me to ... at 5pm")
+import island_notify as NOTE  # noqa: E402  (notifications from other apps, camera/mic dots)
 import island_together as TOG  # noqa: E402  (listen together + send files to friends)
 
 # Use Windows' own certificate check for HTTPS (Spotify, lyrics, YouTube). Python's
@@ -133,6 +134,7 @@ SIZE_EXPANDED_LYRICS = QSize(420, 178)
 SIZE_ALERT = QSize(320, 48)
 SIZE_LEVEL = QSize(300, 40)          # volume / brightness bar
 NOWPLAY_H = 44                       # now-playing strip on the Home page
+SIZE_NOTIF_ALERT = QSize(440, 58)
 SHELF_H = 62                         # file shelf strip under the expanded island
 VIDEO_W, VIDEO_H = 480, 270          # YouTube player inside the island (16:9)
 SIZE_VIDEO = QSize(VIDEO_W + 32, VIDEO_H + 14 + 40)
@@ -153,7 +155,9 @@ PREF_DEFAULTS = {"theme": "auto", "glass": False, "karaoke": True, "glow": True,
                  "battery_saver": True, "night_dim": True, "calendar_url": "",
                  "calls_on": True, "camera_name": "", "relay": None, "news_on": True, "news_seen": [],
                  "last_version": "", "update_skip": "", "my_code": "", "my_name": "", "friends": [],
-                 "gemini_key": "", "ai_speed": "fast", "lyrics_translate": "off", "translate_to": "English"}
+                 "gemini_key": "", "ai_speed": "fast", "lyrics_translate": "off", "translate_to": "English",
+                 "notif_on": True, "notif_apps": list(NOTE.DEFAULT_APPS), "notif_text": True,
+                 "notif_sound": True, "notif_mute": {}, "notif_banner_asked": [], "privacy_dots": True}
 SIZE_MIRROR = QSize(380, 232)
 SIZE_RING = QSize(430, 78)
 SIZE_CALL, SIZE_CALL_BIG = QSize(512, 300), QSize(848, 492)
@@ -1568,6 +1572,9 @@ class Island(QWidget):
         self._later = []                 # alerts waiting until the island is free (updates, news)
         self.reminders = REM.Reminders(os.path.join(DATA_DIR, "reminders.json"), log)
         self._rem_rang = set()           # due reminders we've beeped for while the island was busy
+        self.notifs = []                 # unread notifications from other apps, newest first
+        self._notif_cur = None           # the one on screen
+        self.privacy = {"camera": [], "mic": []}     # apps using the camera / microphone now
         self.updater = self.news = None
         self.listen = None               # TOG.Listen
         self.files = None                # TOG.Files
@@ -1715,12 +1722,18 @@ class Island(QWidget):
                 if self.has_lyrics() and self._tr_under():
                     base = QSize(base.width(), base.height() + 20)
             else:
+                extra_lines = sum(1 for x in (self._next_event() and not self.timer,
+                                              self.notifs and not self.timer, self._in_use_text()) if x)
                 base = QSize(SIZE_EXPANDED.width() + (20 if self.m else 0),
-                             SIZE_EXPANDED.height() + (20 if self._next_event() and not self.timer else 0)
+                             SIZE_EXPANDED.height() + 20 * extra_lines
                              + (NOWPLAY_H if self.m else 0))
             if self.shelf or self.drop_hover:
                 base = QSize(base.width(), base.height() + SHELF_H)
             return base
+        if self.mode == "notif":
+            return self._notif_size()
+        if self.mode == "alert" and self.alert and self.alert[0] == "notif":
+            return SIZE_NOTIF_ALERT
         if self.mode == "alert":
             if self.alert and self.alert[0] not in ("music",) and self.alert[2]:
                 kind, title, sub, _ = self.alert
@@ -1729,14 +1742,15 @@ class Island(QWidget):
                 if not (self.batt and kind in ("charge", "battery", "low")):
                     return QSize(int(max(SIZE_ALERT.width(), min(560, need))), SIZE_ALERT.height())
             return SIZE_ALERT
+        dots = self._dots_w()
         if self.playing():
-            extra = self._timer_chip_width() if self.timer else 0
+            extra = (self._timer_chip_width() if self.timer else 0) + dots
             if self.has_lyrics():
                 tw = QFontMetrics(font(13, QFont.Weight.DemiBold)).horizontalAdvance(self.cur_line or "♪")
                 w = max(SIZE_COMPACT_MEDIA.width(), min(LYRICS_PILL_MAX, 6 + 24 + 10 + tw + 22)) + extra
                 return QSize(int(w), SIZE_COMPACT_LYRICS.height())
             return QSize(SIZE_COMPACT_MEDIA.width() + extra, SIZE_COMPACT_MEDIA.height())
-        return QSize(self._compact_width(), SIZE_COMPACT.height())
+        return QSize(self._compact_width() + dots, SIZE_COMPACT.height())
 
     def _right_item(self):
         """What the compact pill shows next to the battery: timer, download or weather."""
@@ -1791,6 +1805,14 @@ class Island(QWidget):
         self.hovering = True
         if self.mode in ("search", "video", "mirror", "ring", "call"):
             return
+        if self.mode == "alert" and self.alert and self.alert[0] == "notif" and self._notif_cur:
+            self.alert_timer.stop()                  # hover a notification: open it up to read it all
+            self.mode = "notif"
+            self.animate()
+            return
+        if self.mode == "notif":
+            self.alert_timer.stop()
+            return
         if self.mode == "alert" and self.alert_action:
             # a clickable alert (install update, join, accept a file...): keep it while you aim for it
             self.alert_timer.stop()
@@ -1816,6 +1838,9 @@ class Island(QWidget):
             self.alert_timer.start(4000)        # you moved away: let it go after a moment
             self.update()
             return
+        if self.mode == "notif":
+            self.alert_timer.start(2500)
+            return
         if self.mode != "search":
             self.collapse_timer.start()
 
@@ -1827,7 +1852,7 @@ class Island(QWidget):
             self.animate()
 
     def show_alert(self, kind, title, sub="", color=GREEN, ms=ALERT_MS, action=None):
-        if self.mode in ("expanded", "search", "video", "mirror", "ring", "call") or not self.isVisible():
+        if self.mode in ("expanded", "search", "video", "mirror", "ring", "call", "notif") or not self.isVisible():
             return
         self.alert_action = action
         self.alert = (kind, title, sub, color)
@@ -1837,7 +1862,8 @@ class Island(QWidget):
 
     def _end_alert(self):
         self.alert_action = None
-        if self.mode in ("alert", "level"):
+        if self.mode in ("alert", "level", "notif"):
+            self._notif_cur = None
             self.mode = "compact"
             self.animate()
 
@@ -2092,7 +2118,7 @@ class Island(QWidget):
         self.edit.blockSignals(False)
         self._layout_edit()
         self.edit.show()
-        if kind in ("clip", "ai", "friends", "msg"):
+        if kind in ("clip", "ai", "friends", "msg", "notifs"):
             self._on_query("")
         self.animate()
         self._force_foreground()
@@ -2109,6 +2135,8 @@ class Island(QWidget):
                                          "Ask Gemini anything - it knows your song & what you copied")
         elif self.search_kind == "clip":
             self.edit.setPlaceholderText("Clipboard history - type to filter")
+        elif self.search_kind == "notifs":
+            self.edit.setPlaceholderText("Notifications  ·  Enter opens the app")
         elif self.music_only:
             self.edit.setPlaceholderText("Search songs on Spotify")
         elif self.playing():
@@ -2199,6 +2227,8 @@ class Island(QWidget):
             self.results = [self._ai_row(t[1:].strip())] if t[1:].strip() else []
         elif self.search_kind == "clip":
             self.results = self._clip_results(t)
+        elif self.search_kind == "notifs":
+            self.results = self._notif_rows()
         elif self.music_only:
             if not song:
                 self.results = []
@@ -2239,6 +2269,8 @@ class Island(QWidget):
                 self.results[0:0] = self._friend_rows(t, full=False)
             if rem_rows:
                 self.results[0:0] = rem_rows
+            if len(tl) >= 4 and any(w.startswith(tl) for w in ("notifications", "messages")):
+                self.results[0:0] = self._notif_rows()
             if tl and any(w.startswith(tl) for w in ("calendar", "today", "tomorrow", "events", "schedule",
                                                      "agenda", "classes", "meetings")) and len(tl) >= 3:
                 self.results[0:0] = self._calendar_rows(tl)
@@ -2352,6 +2384,18 @@ class Island(QWidget):
             self.add_friend(r.get("target", ""))
             return
         if kind == "lastmsg":
+            return
+        if kind == "notifitem":
+            n = next((x for x in self.notifs if x["id"] == r["target"]), None)
+            self.close_search(restore=False)
+            if n:
+                self._open_notif(n)
+            return
+        if kind == "notifclear":
+            self.notifs = []
+            self.close_search(restore=False)
+            return
+        if kind == "notifinfo":
             return
         if kind == "remind":
             r2 = self.reminders.add(r["when"], r["value"])
@@ -2683,6 +2727,199 @@ class Island(QWidget):
                 self.shelf.remove(f)
                 self._save_shelf()
                 self.animate()
+
+
+    # ── notifications from other apps ────────────────────────────────────
+    def on_notification(self, n):
+        if not pref("notif_on") or n["key"] not in (pref("notif_apps") or []):
+            return
+        if (pref("notif_mute") or {}).get(n["key"], 0) > time.time():
+            return
+        n = dict(n, seen_at=time.time())
+        self.notifs.insert(0, n)
+        del self.notifs[20:]
+        log(f"notify: {n['app']} notification")
+        self._when_free(lambda n=n: self._show_notif(n))
+        aumid = n.get("aumid", "")
+        asked = pref("notif_banner_asked") or []
+        if aumid and n["key"] not in NOTE.BROWSERS and aumid not in asked and NOTE.windows_banner_on(aumid):
+            set_pref("notif_banner_asked", asked + [aumid])
+            self._when_free(lambda n=n: self._offer_only_island(n))
+        self.update()
+
+    def _show_notif(self, n):
+        if n not in self.notifs or time.time() - n["seen_at"] > 600:
+            return                                  # read/dismissed already, or too old to pop up now
+        if pref("notif_sound"):
+            NOTE.play_chime()
+        self._notif_cur = n
+        self.show_alert("notif", n["title"] or n["app"], self._notif_line(n), GREEN, 5000,
+                        action=lambda n=n: self._open_notif(n))
+
+    def _notif_line(self, n):
+        if not pref("notif_text"):
+            return "New message"
+        return n["body"] or n["title"] or ""
+
+    def _offer_only_island(self, n):
+        aumid = n["aumid"]
+
+        def do():
+            ok = NOTE.set_windows_banner(aumid, False)
+            log(f"notify: Windows pop-up for {n['app']} {'off' if ok else 'could not be changed'}")
+            self.show_alert("ok" if ok else "error", f"{n['app']} shows only in the island" if ok else
+                            "Couldn't change that setting", "Right-click > Notifications to undo" if ok else "",
+                            GREEN if ok else RED, 3500)
+        self.show_alert("notif_ask", f"Show {n['app']} only here?", "Click to hide its Windows pop-up",
+                        BLUE, 9000, action=do)
+
+    def _open_notif(self, n):
+        self.notifs = [x for x in self.notifs if x["id"] != n["id"]]
+        try:
+            site = (n.get("site") or "").strip()
+            if n["key"] in NOTE.BROWSERS or (site and "." in site and " " not in site and
+                                                n.get("aumid", "").lower().startswith(("chrome", "msedge", "firefox", "brave"))):
+                if site and "." in site and " " not in site:
+                    webbrowser.open("https://" + site.split("/")[0])
+                    return
+            aumid = n.get("aumid", "")
+            if IS_WINDOWS and aumid:
+                if os.path.isabs(aumid) and os.path.exists(aumid):
+                    os.startfile(aumid)
+                else:
+                    subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + aumid])
+        except Exception as e:
+            log(f"notify: couldn't open {n['app']} ({e!r})")
+
+    @staticmethod
+    def _ago(dt):
+        s = (datetime.now() - dt).total_seconds()
+        if s < 60:
+            return "now"
+        if s < 3600:
+            return f"{int(s // 60)} min"
+        return dt.strftime("%H:%M")
+
+    def _notif_size(self):
+        n = self._notif_cur
+        if not n:
+            return SIZE_NOTIF_ALERT
+        text = n["body"] if pref("notif_text") else "New message"
+        f = font(13.5)
+        br = QFontMetrics(f).boundingRect(QRect(0, 0, 420, 200), int(Qt.TextFlag.TextWordWrap), text or " ")
+        lines = max(1, min(4, round(br.height() / QFontMetrics(f).lineSpacing())))
+        return QSize(460, int(18 + 40 + 10 + lines * QFontMetrics(f).lineSpacing() + 12 + 32 + 18))
+
+    def _app_tile(self, p, rect, n):
+        hue = (sum(map(ord, n["key"])) * 47) % 360
+        col = {"whatsapp": QColor(42, 157, 92), "discord": QColor(91, 110, 225),
+               "gmail": QColor(217, 72, 59), "telegram": QColor(42, 151, 214)}.get(n["key"],
+                                                                                   QColor.fromHsv(hue, 150, 190))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(col)
+        p.drawEllipse(rect)
+        p.setPen(QColor(255, 255, 255))
+        p.setFont(font(rect.height() * 0.42, QFont.Weight.Bold))
+        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, (n["app"][:1] or "?").upper())
+
+    def draw_notif(self, p, r):
+        """A notification opened up by hovering: whole message + Open / Dismiss / Mute."""
+        n = self._notif_cur
+        self.buttons = {}
+        if not n:
+            return
+        pad = 20
+        tile = QRectF(r.left() + pad, r.top() + 18, 40, 40)
+        self._app_tile(p, tile, n)
+        tx = tile.right() + 12
+        f1, f2 = font(15, QFont.Weight.DemiBold), font(12)
+        p.setFont(f1)
+        p.setPen(FG)
+        p.drawText(QRectF(tx, tile.top(), r.right() - pad - tx, 22), Qt.AlignmentFlag.AlignVCenter
+                   | Qt.AlignmentFlag.AlignLeft, QFontMetrics(f1).elidedText(n["title"] or n["app"],
+                                                                         Qt.TextElideMode.ElideRight,
+                                                                         int(r.right() - pad - tx)))
+        p.setFont(f2)
+        p.setPen(DIM)
+        p.drawText(QRectF(tx, tile.top() + 22, 300, 18), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                   f"{n['app']}  ·  {self._ago(n['when'])}")
+        text = n["body"] if pref("notif_text") else "New message"
+        f3 = font(13.5)
+        p.setFont(f3)
+        p.setPen(QColor(242, 242, 247))
+        body_h = r.bottom() - 18 - 32 - 12 - (tile.bottom() + 10)
+        p.drawText(QRectF(r.left() + pad, tile.bottom() + 10, r.width() - 2 * pad, body_h),
+                   int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop), text)
+        x = r.left() + pad
+        y = r.bottom() - 18 - 32
+        for name, label, bg in (("notif_open", f"Open {n['app']}", QColor(10, 132, 255)),
+                                ("notif_dismiss", "Dismiss", QColor(44, 44, 46)),
+                                ("notif_mute", f"Mute {n['app']} 1 h", QColor(44, 44, 46))):
+            fb = font(12.5, QFont.Weight.DemiBold)
+            w = QFontMetrics(fb).horizontalAdvance(label) + 30
+            b = QRectF(x, y, w, 32)
+            self.buttons[name] = b
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(bg.lighter(130) if self.pressed == name else bg)
+            p.drawRoundedRect(b, 16, 16)
+            p.setPen(FG)
+            p.setFont(fb)
+            p.drawText(b, Qt.AlignmentFlag.AlignCenter, label)
+            x += w + 8
+
+    def _notif_rows(self):
+        rows = [{"kind": "notifitem", "title": f"{n['title'] or n['app']}  ·  {n['app']}", "target": n["id"],
+                 "sub": f"{self._notif_line(n)}  ·  {self._ago(n['when'])}"} for n in self.notifs]
+        if rows:
+            rows.append({"kind": "notifclear", "title": "Clear all", "target": "", "sub": f"{len(rows)} notifications"})
+        else:
+            rows = [{"kind": "notifinfo", "title": "No new notifications", "target": "",
+                     "sub": "Right-click the island > Notifications to choose apps"}]
+        return rows
+
+    # ── camera / microphone in use ───────────────────────────────────────
+    def on_privacy(self, d):
+        before = {a for a, _ in self.privacy.get("camera", [])}
+        self.privacy = d or {"camera": [], "mic": []}
+        new_cam = [a for a, _ in self.privacy.get("camera", []) if a not in before]
+        if new_cam and pref("privacy_dots") and self.mode not in ("call", "ring", "mirror"):
+            self.show_alert("camera", "Camera on", new_cam[0], GREEN, 3000)
+        log(f"privacy: camera={[a for a, _ in self.privacy.get('camera', [])]} "
+            f"mic={[a for a, _ in self.privacy.get('mic', [])]}")
+        self.animate(keep_fade=True)
+        self.update()
+
+    def _dots_w(self):
+        if not pref("privacy_dots"):
+            return 0
+        n = bool(self.privacy.get("camera")) + bool(self.privacy.get("mic"))
+        return 0 if not n else 10 + 12 * n
+
+    def _draw_privacy_dots(self, p, left_center, small=False):
+        r = 3 if small else 4
+        x = left_center.x() + r
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        for key, col in (("camera", QColor(48, 209, 88)), ("mic", QColor(255, 159, 10))):
+            if self.privacy.get(key):
+                p.setBrush(col)
+                p.drawEllipse(QPointF(x, left_center.y()), r, r)
+                x += 2 * r + 4
+        p.restore()
+
+    def _in_use_text(self):
+        if not pref("privacy_dots"):
+            return ""
+        cams = [a for a, _ in self.privacy.get("camera", [])]
+        mics = [a for a, _ in self.privacy.get("mic", [])]
+        if not cams and not mics:
+            return ""
+        parts = []
+        for a in dict.fromkeys(cams + mics):
+            what = "camera and mic" if a in cams and a in mics else ("camera" if a in cams else "mic")
+            since = dict(self.privacy.get("camera", []) + self.privacy.get("mic", [])).get(a)
+            parts.append(f"{a}: {what}" + (f" since {since:%H:%M}" if since else ""))
+        return "In use · " + "  ·  ".join(parts)
 
     # ── reminders ────────────────────────────────────────────────────────
     def _reminder_rows(self, t):
@@ -4533,7 +4770,7 @@ class Island(QWidget):
         self._drag_start = e.globalPosition().toPoint()
         self._anchor_start = self.anchor_point()
         self.dragging = False
-        if self.mode in ("expanded", "video", "mirror", "ring"):
+        if self.mode in ("expanded", "video", "mirror", "ring", "notif"):
             for i, (rect, f) in enumerate(self._shelf_rects if self.mode == "expanded" else []):
                 if rect.contains(e.position()):
                     self._shelf_press = (i, e.position())
@@ -4632,6 +4869,26 @@ class Island(QWidget):
         if rect and rect.contains(e.position()) and name == "m_close":
             self.close_mirror()
             return
+        if rect and rect.contains(e.position()) and name in ("notif_open", "notif_dismiss", "notif_mute"):
+            n = self._notif_cur
+            self.alert_timer.stop()
+            self._end_alert()
+            if n:
+                if name == "notif_open":
+                    self._open_notif(n)
+                elif name == "notif_mute":
+                    mutes = dict(pref("notif_mute") or {})
+                    mutes[n["key"]] = time.time() + 3600
+                    set_pref("notif_mute", mutes)
+                    self.notifs = [x for x in self.notifs if x["key"] != n["key"]]
+                    QTimer.singleShot(450, lambda: self.show_alert("notif_mute", f"{n['app']} muted for 1 hour",
+                                                                   "", DIM, 2200))
+                else:
+                    self.notifs = [x for x in self.notifs if x["id"] != n["id"]]
+            return
+        if rect and rect.contains(e.position()) and name == "notif_list":
+            self.open_search(kind="notifs")
+            return
         if rect and rect.contains(e.position()) and name in ("page_home", "page_music", "np_open"):
             self.set_page("home" if name == "page_home" else "music")
             return
@@ -4704,8 +4961,13 @@ class Island(QWidget):
             self.draw_ring(p, cr)
         elif self.mode == "call":
             self.draw_call(p, cr)
+        elif self.mode == "notif":
+            self.draw_notif(p, cr)
         else:
-            self.draw_compact(p, cr)
+            dw = self._dots_w()
+            self.draw_compact(p, cr.adjusted(0, 0, -dw, 0) if dw else cr)
+            if dw:
+                self._draw_privacy_dots(p, QPointF(cr.right() - dw + 4, cr.center().y()))
         p.setOpacity(1.0)
         if not self._snow_done:
             self.fx.clear_text()
@@ -5208,6 +5470,8 @@ class Island(QWidget):
         if self.shelf or self.drop_hover:
             self.draw_shelf(p, QRectF(r.left(), r.bottom() - SHELF_H, r.width(), SHELF_H))
             r = QRectF(r.left(), r.top(), r.width(), r.height() - SHELF_H)
+        if self._dots_w():
+            self._draw_privacy_dots(p, QPointF(r.center().x() - 8, r.top() + 8), small=True)
         if not self.m:
             self.page, self._page_t = "home", 0.0
             self._seek_rect = None
@@ -5471,6 +5735,30 @@ class Island(QWidget):
                 p.drawText(QRectF(lx + 24, y, lw - 24, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                            QFontMetrics(f2).elidedText(line, Qt.TextElideMode.ElideRight, int(lw - 24)))
 
+        if not self.timer:
+            y = r.top() + 96 + (22 if self.weather else 0) + (22 if self._next_event() else 0)
+            lw2 = r.width() - 2 * pad - 140 - 14 - 24
+            if self.notifs:
+                n = len(self.notifs)
+                c = QPointF(lx + 10, y + 9)
+                self._draw_bell(p, c, 13, QColor(255, 159, 10))
+                f2 = font(13, QFont.Weight.DemiBold)
+                p.setFont(f2)
+                p.setPen(ORANGE)
+                label = f"{n} new notification" + ("s" if n > 1 else "")
+                p.drawText(QRectF(lx + 24, y, lw2, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, label)
+                self.buttons["notif_list"] = QRectF(lx, y - 2, 24 + QFontMetrics(f2).horizontalAdvance(label) + 6, 22)
+                y += 22
+            use = self._in_use_text()
+            if use:
+                self._draw_privacy_dots(p, QPointF(lx + 2, y + 9))
+                tx = lx + 2 + self._dots_w() - 4
+                f2 = font(12.5)
+                p.setFont(f2)
+                p.setPen(FG)
+                p.drawText(QRectF(tx, y, lw2 + 24 - (tx - lx), 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                           QFontMetrics(f2).elidedText(use, Qt.TextElideMode.ElideRight, int(lw2)))
+
         stats = []
         if self.batt:
             c = RED if (self.batt.percent <= 20 and not self.batt.power_plugged) else GREEN
@@ -5580,6 +5868,13 @@ class Island(QWidget):
                 self._tile(p, rect, "♪", QColor(40, 40, 44))
         elif kind == "loading":
             self._tile(p, rect, "…", QColor(30, 185, 84))
+        elif kind in ("notifitem", "notifclear", "notifinfo"):
+            n = next((x for x in self.notifs if x["id"] == res.get("target")), None)
+            if n:
+                self._app_tile(p, rect, n)
+            else:
+                self._tile(p, rect, "", ORANGE)
+                self._draw_bell(p, rect.center(), 15, QColor(255, 255, 255))
         elif kind in ("remind", "remitem", "remhint"):
             self._tile(p, rect, "", ORANGE)
             self._draw_bell(p, rect.center(), 15, QColor(255, 255, 255))
@@ -5690,6 +5985,27 @@ class Island(QWidget):
             p.drawRoundedRect(r.adjusted(1.5, 1.5, -1.5, -1.5), (r.height() - 3) / 2, (r.height() - 3) / 2)
             p.restore()
         cy = r.center().y()
+        if kind == "notif" and self._notif_cur:
+            n = self._notif_cur
+            tile = QRectF(r.left() + 11, cy - 17, 34, 34)
+            self._app_tile(p, tile, n)
+            app = f"{n['app']} · {self._ago(n['when'])}"
+            fa = font(11.5)
+            aw = QFontMetrics(fa).horizontalAdvance(app)
+            p.setFont(fa)
+            p.setPen(DIM)
+            p.drawText(QRectF(r.right() - 20 - aw, cy - 9, aw + 2, 18), Qt.AlignmentFlag.AlignVCenter, app)
+            tx, tw = tile.right() + 11, r.right() - 20 - aw - 12 - (tile.right() + 11)
+            f1, f2 = font(13.5, QFont.Weight.DemiBold), font(12.5)
+            p.setFont(f1)
+            p.setPen(FG)
+            p.drawText(QRectF(tx, cy - 19, tw, 19), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                       QFontMetrics(f1).elidedText(title, Qt.TextElideMode.ElideRight, int(tw)))
+            p.setFont(f2)
+            p.setPen(QColor(199, 199, 204))
+            p.drawText(QRectF(tx, cy + 1, tw, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                       QFontMetrics(f2).elidedText(sub, Qt.TextElideMode.ElideRight, int(tw)))
+            return
         if kind == "music":
             art = QRectF(r.left() + 8, r.top() + 8, r.height() - 16, r.height() - 16)
             self.draw_art(p, art, 9)
@@ -5739,8 +6055,10 @@ class Island(QWidget):
             p.drawLine(c + QPointF(-6, 7.5), c + QPointF(6, 7.5))
         elif kind == "call":
             self._draw_camera_icon(p, circle.center(), 15, color)
-        elif kind == "remind":
+        elif kind in ("remind", "notif_ask", "notif_mute"):
             self._draw_bell(p, circle.center(), 15, color)
+        elif kind == "camera":
+            self._draw_camera_icon(p, circle.center(), 15, color)
         elif kind == "event":
             cal = QRectF(circle.center().x() - 7, circle.center().y() - 7, 14, 14)
             p.setPen(Qt.PenStyle.NoPen)
@@ -6499,6 +6817,62 @@ def main():
     menu.addAction("Calendar…", set_calendar)
     start_calendar()
 
+    # notifications from other apps + camera/mic dots
+    notif_watch = NOTE.NotificationWatcher(log)
+    notif_watch.arrived.connect(island.on_notification)
+    if pref("notif_on"):
+        notif_watch.start()
+    privacy_watch = NOTE.PrivacyWatcher(own_exe=sys.executable if UPD.frozen() else "")
+    privacy_watch.changed.connect(island.on_privacy)
+    privacy_watch.start()
+    notif_menu = menu.addMenu("Notifications")
+
+    def fill_notif_menu():
+        notif_menu.clear()
+        a = notif_menu.addAction("Show notifications in the island")
+        a.setCheckable(True)
+        a.setChecked(bool(pref("notif_on")))
+        a.toggled.connect(lambda on: (set_pref("notif_on", bool(on)),
+                                      notif_watch.start() if on else notif_watch.stop()))
+        notif_menu.addSeparator()
+        apps = {"whatsapp": ("WhatsApp", "")}
+        try:
+            for key, name, aumid in notif_watch.reader.recent_apps():
+                apps.setdefault(key, (name, aumid))
+        except Exception:
+            pass
+        on_list = list(pref("notif_apps") or [])
+        for key in on_list:
+            apps.setdefault(key, (key.capitalize(), ""))
+        for key, (name, _aumid) in sorted(apps.items(), key=lambda kv: (kv[0] not in on_list, kv[1][0].lower())):
+            act = notif_menu.addAction(name)
+            act.setCheckable(True)
+            act.setChecked(key in on_list)
+
+            def flip(on, key=key):
+                cur = [k for k in (pref("notif_apps") or []) if k != key]
+                set_pref("notif_apps", cur + [key] if on else cur)
+            act.toggled.connect(flip)
+        notif_menu.addSeparator()
+        for label, key in (("Show message text", "notif_text"), ("Play a sound", "notif_sound"),
+                           ("Camera and mic dots", "privacy_dots")):
+            act = notif_menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(bool(pref(key)))
+            act.toggled.connect(lambda on, key=key: (set_pref(key, bool(on)), island.animate(keep_fade=True)))
+        asked = pref("notif_banner_asked") or []
+        if asked:
+            notif_menu.addSeparator()
+
+            def windows_popups_back():
+                for aumid in asked:
+                    NOTE.set_windows_banner(aumid, True)
+                set_pref("notif_banner_asked", [])
+                island.show_alert("ok", "Windows pop-ups are back on", "", GREEN, 2500)
+            notif_menu.addAction("Turn Windows pop-ups back on for these apps", windows_popups_back)
+    notif_menu.aboutToShow.connect(fill_notif_menu)
+    fill_notif_menu()
+
     # weather + screen brightness
     weather = X.Weather(lambda: _settings, save_settings, log, WEATHER_CITY)
     weather.updated.connect(island.on_weather)
@@ -6506,7 +6880,7 @@ def main():
     brightness = X.BrightnessWatcher()
     brightness.changed.connect(island.on_brightness)
     brightness.start()
-    island._keep = (weather, brightness, cal_state)
+    island._keep = (weather, brightness, cal_state, notif_watch, privacy_watch)
     menu.addSeparator()
     if IS_WINDOWS:
         try:  # keep the startup entry pointing at this copy (.exe or moved folder)
