@@ -623,13 +623,16 @@ def draw_weather_icon(p, kind, c, s, is_day=True):
     x, y = c.x(), c.y()
     sun = QColor(255, 204, 0)
     cloud = QColor(225, 230, 240)
+    partly = kind == "partly"
     if kind in ("clear", "partly"):
+        # partly cloudy: sun/moon peeks out top-right, the cloud sits in front, bottom-left
+        cx, cy = (x, y) if not partly else (x + s * 0.2, y - s * 0.2)
+        k = 1.0 if not partly else (0.8 if is_day else 0.95)
         if is_day:
-            p.setPen(QPen(sun, max(1.0, s * 0.09)))
-            cx, cy = (x, y) if kind == "clear" else (x - s * 0.15, y - s * 0.15)
-            r = s * 0.22
-            for k in range(8):
-                a = k * math.pi / 4
+            p.setPen(QPen(sun, max(1.0, s * 0.09), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            r = s * 0.22 * k
+            for i in range(8):
+                a = i * math.pi / 4
                 p.drawLine(QPointF(cx + math.cos(a) * r * 1.45, cy + math.sin(a) * r * 1.45),
                            QPointF(cx + math.cos(a) * r * 1.95, cy + math.sin(a) * r * 1.95))
             p.setPen(Qt.PenStyle.NoPen)
@@ -637,23 +640,33 @@ def draw_weather_icon(p, kind, c, s, is_day=True):
             p.drawEllipse(QPointF(cx, cy), r, r)
         else:
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(235, 235, 210))
+            p.setBrush(QColor(255, 222, 120))           # warm moon, so it stands apart from the white cloud
+            r = s * 0.34 * k
             moon = QPainterPath()
-            moon.addEllipse(QPointF(x - s * 0.05, y - s * 0.05), s * 0.32, s * 0.32)
+            moon.addEllipse(QPointF(cx, cy), r, r)
             cut = QPainterPath()
-            cut.addEllipse(QPointF(x + s * 0.12, y - s * 0.17), s * 0.28, s * 0.28)
+            cut.addEllipse(QPointF(cx + r * 0.55, cy - r * 0.38), r * 0.85, r * 0.85)
             p.drawPath(moon.subtracted(cut))
         if kind == "clear":
             p.restore()
             return
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(cloud if kind != "storm" else QColor(170, 175, 190))
+    if partly:                                       # smaller cloud, lower-left, with a dark rim so the
+        x, y, s = x - s * 0.1, y + s * 0.12, s * 0.8   # sun/moon behind it reads as a separate shape
     cl = QPainterPath()
+    cl.setFillRule(Qt.FillRule.WindingFill)          # overlapping puffs fill solid (no holes)
     cl.addEllipse(QPointF(x - s * 0.18, y + s * 0.05), s * 0.2, s * 0.2)
     cl.addEllipse(QPointF(x + s * 0.02, y - s * 0.07), s * 0.26, s * 0.26)
     cl.addEllipse(QPointF(x + s * 0.24, y + s * 0.07), s * 0.18, s * 0.18)
     cl.addRoundedRect(QRectF(x - s * 0.38, y + s * 0.02, s * 0.8, s * 0.24), s * 0.12, s * 0.12)
-    p.drawPath(cl.simplified())
+    cl = cl.simplified()
+    if partly:
+        p.setPen(QPen(QColor(0, 0, 0, 230), max(1.2, s * 0.1)))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(cl)
+        p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(cloud if kind != "storm" else QColor(170, 175, 190))
+    p.drawPath(cl)
     if kind == "rain":
         p.setPen(QPen(QColor(100, 170, 255), max(1.0, s * 0.08)))
         for dx in (-0.18, 0.02, 0.22):
