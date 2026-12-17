@@ -51,6 +51,14 @@ YouTube tab and the video carries on there. In the island: ↩ jumps back to the
 - Calendar: right-click > Calendar… and paste your calendar's private iCal (.ics) link
   for "In 5 min" reminders and the next meeting in the hover view.
 
+## Home and Music pages
+Hover the island to open it. While a song plays it opens on **Music**.
+- **Scroll up** over the island to slide to **Home**: clock, date, weather, battery, CPU and memory.
+  A slim now-playing strip stays at the bottom, with pause and next; click the song name to go back.
+- **Scroll down** to return to Music. The dots on the right edge show which page you're on; click them too.
+- **Ctrl + scroll** over the island turns the volume up or down.
+- Next time you hover, it opens on Music again. With nothing playing, it opens straight on Home.
+
 ## Reminders
 Open search (Ctrl+Alt+Space) and type what you want, then press Enter:
 - `remind me to call mom in 20 min`

@@ -728,6 +728,29 @@ class AudioWatcher:
             self.ok = False
             return None
 
+    def step(self, pct):
+        """Turn the master volume up/down by pct points (Ctrl + scroll on the island). Returns (vol, muted)."""
+        if not IS_WINDOWS:
+            return None
+        self._maybe_refresh()
+        try:
+            cur = self._vol.GetMasterVolumeLevelScalar() * 100
+            new = max(0.0, min(100.0, round(cur + pct)))
+            if pct > 0 and self._vol.GetMute():
+                self._vol.SetMute(0, None)
+            self._vol.SetMasterVolumeLevelScalar(new / 100.0, None)
+            return int(new), bool(self._vol.GetMute())
+        except Exception:
+            try:                                   # fall back to the keyboard volume keys (2% each)
+                import ctypes
+                vk = 0xAF if pct > 0 else 0xAE
+                for _ in range(max(1, abs(int(pct)) // 2)):
+                    ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
+                    ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
+            except Exception:
+                return None
+            return self.volume()
+
     def level(self):
         try:
             return float(self._meter.GetPeakValue()) if self._meter else None

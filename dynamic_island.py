@@ -132,6 +132,7 @@ SIZE_EXPANDED = QSize(400, 150)
 SIZE_EXPANDED_LYRICS = QSize(420, 178)
 SIZE_ALERT = QSize(320, 48)
 SIZE_LEVEL = QSize(300, 40)          # volume / brightness bar
+NOWPLAY_H = 44                       # now-playing strip on the Home page
 SHELF_H = 62                         # file shelf strip under the expanded island
 VIDEO_W, VIDEO_H = 480, 270          # YouTube player inside the island (16:9)
 SIZE_VIDEO = QSize(VIDEO_W + 32, VIDEO_H + 14 + 40)
@@ -1605,6 +1606,15 @@ class Island(QWidget):
         self._from = QSize(SIZE_COMPACT)
         self._to = QSize(SIZE_COMPACT)
         self.fade = 1.0
+        # expanded pages: Home (clock, weather, stats) above Music; scroll to switch
+        self.page = "music"
+        self._page_t = 1.0                       # 0 = Home on screen, 1 = Music
+        self._page_anim = QVariantAnimation(self)
+        self._page_anim.setDuration(300)
+        self._page_anim.setEasingCurve(QEasingCurve(QEasingCurve.Type.OutCubic))
+        self._page_anim.valueChanged.connect(self._on_page_anim)
+        self._wheel_acc, self._wheel_at = 0.0, 0.0
+        self._vol_flash = None                   # (volume, muted, when) after Ctrl+scroll
         self.anim = QVariantAnimation(self)
         self.anim.setDuration(ANIM_MS)
         curve = QEasingCurve(QEasingCurve.Type.OutBack)
@@ -1700,13 +1710,14 @@ class Island(QWidget):
         if self.mode == "level":
             return SIZE_LEVEL
         if self.mode == "expanded":
-            if self.m:
+            if self.m and not self._home_page():
                 base = SIZE_EXPANDED_LYRICS if self.has_lyrics() else SIZE_EXPANDED
                 if self.has_lyrics() and self._tr_under():
                     base = QSize(base.width(), base.height() + 20)
             else:
-                base = QSize(SIZE_EXPANDED.width(),
-                             SIZE_EXPANDED.height() + (20 if self._next_event() and not self.timer else 0))
+                base = QSize(SIZE_EXPANDED.width() + (20 if self.m else 0),
+                             SIZE_EXPANDED.height() + (20 if self._next_event() and not self.timer else 0)
+                             + (NOWPLAY_H if self.m else 0))
             if self.shelf or self.drop_hover:
                 base = QSize(base.width(), base.height() + SHELF_H)
             return base
@@ -1789,6 +1800,7 @@ class Island(QWidget):
         self.collapse_timer.stop()
         if self.mode != "expanded":
             self.alert_timer.stop()
+            self._reset_page()
             self.mode = "expanded"
             self.animate()
             if self.fx.theme == "winter" or any(self.fx.pile):
@@ -1983,6 +1995,7 @@ class Island(QWidget):
         self.pinned = not self.pinned
         if self.pinned:
             self.alert_timer.stop()
+            self._reset_page()
             self.mode = "expanded"
             self.animate()
         elif not self.hovering:
@@ -3651,7 +3664,43 @@ class Island(QWidget):
         if self.mode == "search" and self.search_kind == "ai" and self.ai_hist:
             self._ai_scroll_by(-e.angleDelta().y() / 2)
             return
-        super().wheelEvent(e)
+        dy = e.angleDelta().y() or e.angleDelta().x()
+        if not dy or self.mode not in ("expanded", "compact", "level", "alert"):
+            super().wheelEvent(e)
+            return
+        if e.modifiers() & Qt.KeyboardModifier.ControlModifier:      # Ctrl + scroll: volume
+            self._wheel_acc += dy
+            steps = int(self._wheel_acc / 120)
+            if steps:
+                self._wheel_acc -= steps * 120
+                self._volume_step(2 * steps)
+            e.accept()
+            return
+        if self.mode != "expanded" or not self.m:
+            e.accept()
+            return
+        now = time.monotonic()                    # scroll: switch pages (one page per gesture)
+        if now - self._wheel_at > 0.45:
+            self._wheel_acc = 0.0
+        self._wheel_acc += dy
+        if abs(self._wheel_acc) >= 60 and now - getattr(self, "_page_flip_at", 0) > 0.45:
+            self.set_page("home" if self._wheel_acc > 0 else "music")
+            self._page_flip_at = now
+            self._wheel_acc = 0.0
+        self._wheel_at = now
+        e.accept()
+
+    def _volume_step(self, pct):
+        v = self.audio.step(pct) if self.audio else None
+        if v is None:
+            return
+        self._vol_last = v                        # our own change: don't also pop the level pill
+        if self.mode == "expanded":
+            self._vol_flash = (v[0], v[1], time.monotonic())
+            self.update()
+            QTimer.singleShot(1500, self.update)
+        else:
+            self.show_level("volume", v[0], v[1])
 
     def _ai_copy(self):
         doc = self._ai_document()
@@ -4583,6 +4632,9 @@ class Island(QWidget):
         if rect and rect.contains(e.position()) and name == "m_close":
             self.close_mirror()
             return
+        if rect and rect.contains(e.position()) and name in ("page_home", "page_music", "np_open"):
+            self.set_page("home" if name == "page_home" else "music")
+            return
         if rect and rect.contains(e.position()) and name == "timer_stop":
             self.timer = None
             self.animate()
@@ -5125,6 +5177,30 @@ class Island(QWidget):
         p.drawLine(c + QPointF(-4, -4), c + QPointF(4, 4))
         p.drawLine(c + QPointF(4, -4), c + QPointF(-4, 4))
 
+    def _reset_page(self):
+        self._page_anim.stop()
+        self.page, self._page_t = ("music", 1.0) if self.m else ("home", 0.0)
+
+    def _home_page(self):
+        """Which expanded page shows: 'music' while something plays (unless you scrolled up), else 'home'."""
+        return not self.m or self.page == "home"
+
+    def set_page(self, page):
+        if not self.m:
+            page = "home"
+        if page == self.page and self._page_anim.state() != QVariantAnimation.State.Running:
+            return
+        self.page = page
+        self._page_anim.stop()
+        self._page_anim.setStartValue(float(self._page_t))
+        self._page_anim.setEndValue(1.0 if page == "music" else 0.0)
+        self._page_anim.start()
+        self.animate(keep_fade=True)
+
+    def _on_page_anim(self, v):
+        self._page_t = float(v)
+        self.update()
+
     def draw_expanded(self, p, r):
         self.buttons = {}
         self._shelf_rects = []
@@ -5132,126 +5208,190 @@ class Island(QWidget):
         if self.shelf or self.drop_hover:
             self.draw_shelf(p, QRectF(r.left(), r.bottom() - SHELF_H, r.width(), SHELF_H))
             r = QRectF(r.left(), r.top(), r.width(), r.height() - SHELF_H)
-        if self.m:  # ── music view
-            art = QRectF(r.left() + pad, r.top() + pad, 60, 60)
-            self.draw_art(p, art, 14)
-            tx = art.right() + 14
-            tw = r.right() - pad - (112 if self.timer else 40) - tx
-            f1 = font(15, QFont.Weight.DemiBold)
-            f2 = font(13)
-            p.setFont(f1)
-            p.setPen(FG)
-            p.drawText(QRectF(tx, art.top() + 8, tw, 22), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                       QFontMetrics(f1).elidedText(self.m["title"], Qt.TextElideMode.ElideRight, int(tw)))
-            p.setFont(f2)
-            p.setPen(DIM)
-            p.drawText(QRectF(tx, art.top() + 31, tw, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                       QFontMetrics(f2).elidedText(self.m["artist"] + (
-                           "  ·  with " + ", ".join(n for n in self.listen.partners() if n)
-                           if self.listen and any(self.listen.partners()) else ""),
-                           Qt.TextElideMode.ElideRight, int(tw)))
-            if self.timer:
-                f4 = font(13, QFont.Weight.DemiBold)
-                label = X.fmt_duration(self._timer_value())
-                cw = QFontMetrics(f4).horizontalAdvance(label) + 50
-                chip = QRectF(r.right() - pad - cw, art.top() + 2, cw, 26)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(255, 159, 10, 48))
-                p.drawRoundedRect(chip, 13, 13)
-                self._draw_clock_icon(p, QPointF(chip.left() + 14, chip.center().y()), 11, ORANGE)
-                p.setPen(ORANGE if self.timer["kind"] == "timer" else FG)
-                p.setFont(f4)
-                p.drawText(QRectF(chip.left() + 25, chip.top(), cw - 45, chip.height()),
-                           Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, label)
-                xc = QPointF(chip.right() - 13, chip.center().y())     # x stops the timer
-                p.setPen(QPen(ORANGE, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                p.drawLine(xc + QPointF(-3.5, -3.5), xc + QPointF(3.5, 3.5))
-                p.drawLine(xc + QPointF(3.5, -3.5), xc + QPointF(-3.5, 3.5))
-                self.buttons["timer_stop"] = QRectF(chip.right() - 26, chip.top(), 26, chip.height())
-            else:
-                self.draw_bars(p, QRectF(r.right() - pad - 24, art.top() + 18, 24, 24), self.art_color)
+        if not self.m:
+            self.page, self._page_t = "home", 0.0
+            self._seek_rect = None
+            self._draw_home(p, r, pad)
+            return
+        t = self._page_t                         # 0 = home on screen, 1 = music on screen
+        sliding = 0.001 < t < 0.999
+        if sliding:                              # both pages move like a list inside the pill
+            h = r.height()
+            p.save()
+            p.setClipPath(rounded(QRectF(self.rect()), min(self.height() / 2, 34)))
+            other = "home" if self.page == "music" else "music"
+            for name in (other, self.page):      # the page we're going to draws last: its buttons win
+                self.buttons = {}
+                off = (-t * h) if name == "home" else ((1 - t) * h)
+                rr = QRectF(r.left(), r.top() + off, r.width(), r.height())
+                (self._draw_home if name == "home" else self._draw_music)(p, rr, pad)
+            p.restore()
+            self.buttons = {}                    # no clicks mid-slide
+        elif self._home_page():
+            self._seek_rect = None
+            self._draw_home(p, r, pad)
+        else:
+            self._draw_music(p, r, pad)
+        self._draw_page_dots(p, r, t)
+        self._draw_vol_flash(p, r)
 
-            bar_y = art.bottom() + 13
-            if self.has_lyrics():
-                self.draw_lyric(p, QRectF(r.left() + pad, art.bottom() + 10, r.width() - 2 * pad, 26),
-                                self.art_color, 15, Qt.AlignmentFlag.AlignHCenter)
-                bar_y = art.bottom() + 44
-                if self._tr_under():
-                    f_tr = font(12)
-                    p.setFont(f_tr)
-                    p.setPen(QColor(235, 235, 245, 170))
-                    tw = r.width() - 2 * pad
-                    shown = self.cur_tr if self.cur_tr and self.cur_line not in ("", "♪") else (
-                        "Translating…" if self.tr["status"] == "pending" and self.cur_line not in ("", "♪") else "")
-                    p.drawText(QRectF(r.left() + pad, art.bottom() + 35, tw, 18), Qt.AlignmentFlag.AlignCenter,
-                               QFontMetrics(f_tr).elidedText(shown, Qt.TextElideMode.ElideRight, int(tw)))
-                    bar_y += 20
-            dur = self.m.get("duration") or 0
-            if dur:   # song progress
-                pos = max(0.0, min(dur, self.cur_pos()))
-                f3 = font(10.5)
+    def _draw_page_dots(self, p, r, t):
+        cx, cy = r.right() - 8, r.center().y()
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        for i, (name, on) in enumerate((("page_home", 1 - t), ("page_music", t))):
+            hgt = 6 + 12 * on
+            y = cy - 14 + (0 if i == 0 else 6 + 12 * (1 - t) + 4)
+            col = QColor(255, 255, 255, int(110 + 145 * on))
+            p.setBrush(col)
+            p.drawRoundedRect(QRectF(cx - 3, y, 6, hgt), 3, 3)
+            self.buttons[name] = QRectF(cx - 10, y - 4, 20, hgt + 8)
+        p.restore()
+
+    def _draw_vol_flash(self, p, r):
+        f = self._vol_flash
+        if not f or time.monotonic() - f[2] > 1.4:
+            return
+        val, muted = f[0], f[1]
+        box = QRectF(r.center().x() - 70, r.top() + 6, 140, 22)
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(28, 28, 30, 240))
+        p.drawRoundedRect(box, 11, 11)
+        p.setPen(FG)
+        p.setFont(font(11, QFont.Weight.DemiBold))
+        p.drawText(QRectF(box.left() + 10, box.top(), 40, box.height()),
+                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "Mute" if muted else f"{val}%")
+        track = QRectF(box.left() + 50, box.center().y() - 2, box.width() - 62, 4)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 255, 255, 40))
+        p.drawRoundedRect(track, 2, 2)
+        fill = QRectF(track)
+        fill.setWidth(track.width() * (0 if muted else val) / 100)
+        p.setBrush(FG)
+        p.drawRoundedRect(fill, 2, 2)
+        p.restore()
+
+    def _draw_music(self, p, r, pad):
+        art = QRectF(r.left() + pad, r.top() + pad, 60, 60)
+        self.draw_art(p, art, 14)
+        tx = art.right() + 14
+        tw = r.right() - pad - (112 if self.timer else 40) - tx
+        f1 = font(15, QFont.Weight.DemiBold)
+        f2 = font(13)
+        p.setFont(f1)
+        p.setPen(FG)
+        p.drawText(QRectF(tx, art.top() + 8, tw, 22), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   QFontMetrics(f1).elidedText(self.m["title"], Qt.TextElideMode.ElideRight, int(tw)))
+        p.setFont(f2)
+        p.setPen(DIM)
+        p.drawText(QRectF(tx, art.top() + 31, tw, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   QFontMetrics(f2).elidedText(self.m["artist"] + (
+                       "  ·  with " + ", ".join(n for n in self.listen.partners() if n)
+                       if self.listen and any(self.listen.partners()) else ""),
+                       Qt.TextElideMode.ElideRight, int(tw)))
+        if self.timer:
+            f4 = font(13, QFont.Weight.DemiBold)
+            label = X.fmt_duration(self._timer_value())
+            cw = QFontMetrics(f4).horizontalAdvance(label) + 50
+            chip = QRectF(r.right() - pad - cw, art.top() + 2, cw, 26)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 159, 10, 48))
+            p.drawRoundedRect(chip, 13, 13)
+            self._draw_clock_icon(p, QPointF(chip.left() + 14, chip.center().y()), 11, ORANGE)
+            p.setPen(ORANGE if self.timer["kind"] == "timer" else FG)
+            p.setFont(f4)
+            p.drawText(QRectF(chip.left() + 25, chip.top(), cw - 45, chip.height()),
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, label)
+            xc = QPointF(chip.right() - 13, chip.center().y())     # x stops the timer
+            p.setPen(QPen(ORANGE, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(xc + QPointF(-3.5, -3.5), xc + QPointF(3.5, 3.5))
+            p.drawLine(xc + QPointF(3.5, -3.5), xc + QPointF(-3.5, 3.5))
+            self.buttons["timer_stop"] = QRectF(chip.right() - 26, chip.top(), 26, chip.height())
+        else:
+            self.draw_bars(p, QRectF(r.right() - pad - 24, art.top() + 18, 24, 24), self.art_color)
+
+        bar_y = art.bottom() + 13
+        if self.has_lyrics():
+            self.draw_lyric(p, QRectF(r.left() + pad, art.bottom() + 10, r.width() - 2 * pad, 26),
+                            self.art_color, 15, Qt.AlignmentFlag.AlignHCenter)
+            bar_y = art.bottom() + 44
+            if self._tr_under():
+                f_tr = font(12)
+                p.setFont(f_tr)
+                p.setPen(QColor(235, 235, 245, 170))
+                tw = r.width() - 2 * pad
+                shown = self.cur_tr if self.cur_tr and self.cur_line not in ("", "♪") else (
+                    "Translating…" if self.tr["status"] == "pending" and self.cur_line not in ("", "♪") else "")
+                p.drawText(QRectF(r.left() + pad, art.bottom() + 35, tw, 18), Qt.AlignmentFlag.AlignCenter,
+                           QFontMetrics(f_tr).elidedText(shown, Qt.TextElideMode.ElideRight, int(tw)))
+                bar_y += 20
+        dur = self.m.get("duration") or 0
+        if dur:   # song progress
+            pos = max(0.0, min(dur, self.cur_pos()))
+            f3 = font(10.5)
+            p.setFont(f3)
+            p.setPen(DIM)
+            p.drawText(QRectF(r.left() + pad, bar_y - 8, 34, 16), Qt.AlignmentFlag.AlignVCenter
+                       | Qt.AlignmentFlag.AlignLeft, X.fmt_duration(pos))
+            p.drawText(QRectF(r.right() - pad - 34, bar_y - 8, 34, 16), Qt.AlignmentFlag.AlignVCenter
+                       | Qt.AlignmentFlag.AlignRight, X.fmt_duration(dur))
+            track = QRectF(r.left() + pad + 38, bar_y - 1.5, r.width() - 2 * pad - 76, 3)
+            self._seek_rect = track
+            self.buttons["seek"] = track.adjusted(-8, -9, 8, 9)
+            scrub = self._scrub is not None
+            hot = scrub or (self.hovering and self.buttons["seek"].contains(
+                QPointF(self.mapFromGlobal(QCursor.pos()))))
+            if scrub:
+                pos = self._scrub * dur
+            if hot:
+                track = track.adjusted(0, -1.5, 0, 1.5)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 255, 255, 40))
+            p.drawRoundedRect(track, track.height() / 2, track.height() / 2)
+            fill = QRectF(track)
+            fill.setWidth(track.width() * pos / dur)
+            p.setBrush(self.art_color)
+            p.drawRoundedRect(fill, track.height() / 2, track.height() / 2)
+            if hot:
+                p.setBrush(QColor(255, 255, 255))
+                p.drawEllipse(QPointF(fill.right(), track.center().y()), 6 if scrub else 5, 6 if scrub else 5)
+            if scrub:          # the time you'll jump to, in place of the elapsed time
+                p.fillRect(QRectF(r.left() + pad, bar_y - 8, 36, 16), BG if not pref("glass") else QColor(16, 16, 20))
+                p.setPen(FG)
                 p.setFont(f3)
-                p.setPen(DIM)
                 p.drawText(QRectF(r.left() + pad, bar_y - 8, 34, 16), Qt.AlignmentFlag.AlignVCenter
                            | Qt.AlignmentFlag.AlignLeft, X.fmt_duration(pos))
-                p.drawText(QRectF(r.right() - pad - 34, bar_y - 8, 34, 16), Qt.AlignmentFlag.AlignVCenter
-                           | Qt.AlignmentFlag.AlignRight, X.fmt_duration(dur))
-                track = QRectF(r.left() + pad + 38, bar_y - 1.5, r.width() - 2 * pad - 76, 3)
-                self._seek_rect = track
-                self.buttons["seek"] = track.adjusted(-8, -9, 8, 9)
-                scrub = self._scrub is not None
-                hot = scrub or (self.hovering and self.buttons["seek"].contains(
-                    QPointF(self.mapFromGlobal(QCursor.pos()))))
-                if scrub:
-                    pos = self._scrub * dur
-                if hot:
-                    track = track.adjusted(0, -1.5, 0, 1.5)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(255, 255, 255, 40))
-                p.drawRoundedRect(track, track.height() / 2, track.height() / 2)
-                fill = QRectF(track)
-                fill.setWidth(track.width() * pos / dur)
-                p.setBrush(self.art_color)
-                p.drawRoundedRect(fill, track.height() / 2, track.height() / 2)
-                if hot:
-                    p.setBrush(QColor(255, 255, 255))
-                    p.drawEllipse(QPointF(fill.right(), track.center().y()), 6 if scrub else 5, 6 if scrub else 5)
-                if scrub:          # the time you'll jump to, in place of the elapsed time
-                    p.fillRect(QRectF(r.left() + pad, bar_y - 8, 36, 16), BG if not pref("glass") else QColor(16, 16, 20))
-                    p.setPen(FG)
-                    p.setFont(f3)
-                    p.drawText(QRectF(r.left() + pad, bar_y - 8, 34, 16), Qt.AlignmentFlag.AlignVCenter
-                               | Qt.AlignmentFlag.AlignLeft, X.fmt_duration(pos))
-            else:
-                self._seek_rect = None
+        else:
+            self._seek_rect = None
 
-            cy = r.bottom() - 34
-            cx = r.center().x()
-            for name, icon, dx, size in (("prev", "prev", -64, 20),
-                                         ("toggle", "pause" if self.playing() else "play", 0, 24),
-                                         ("next", "next", 64, 20)):
-                c = QPointF(cx + dx, cy)
-                hit = QRectF(c.x() - 22, c.y() - 22, 44, 44)
-                self.buttons[name] = hit
-                if self.pressed == name:
-                    p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(QColor(255, 255, 255, 40))
-                    p.drawEllipse(hit)
-                self.draw_icon(p, icon, c, size, FG)
-            # song search button
-            c = QPointF(r.right() - pad - 12, cy)
-            hit = QRectF(c.x() - 20, c.y() - 20, 40, 40)
-            self.buttons["msearch"] = hit
-            if self.pressed == "msearch":
+        cy = r.bottom() - 34
+        cx = r.center().x()
+        for name, icon, dx, size in (("prev", "prev", -64, 20),
+                                     ("toggle", "pause" if self.playing() else "play", 0, 24),
+                                     ("next", "next", 64, 20)):
+            c = QPointF(cx + dx, cy)
+            hit = QRectF(c.x() - 22, c.y() - 22, 44, 44)
+            self.buttons[name] = hit
+            if self.pressed == name:
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(255, 255, 255, 40))
                 p.drawEllipse(hit)
-            p.setPen(QPen(DIM, 2))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawEllipse(c + QPointF(-2, -2), 6, 6)
-            p.drawLine(c + QPointF(2.5, 2.5), c + QPointF(7, 7))
-            return
+            self.draw_icon(p, icon, c, size, FG)
+        # song search button
+        c = QPointF(r.right() - pad - 12, cy)
+        hit = QRectF(c.x() - 20, c.y() - 20, 40, 40)
+        self.buttons["msearch"] = hit
+        if self.pressed == "msearch":
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 255, 255, 40))
+            p.drawEllipse(hit)
+        p.setPen(QPen(DIM, 2))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(c + QPointF(-2, -2), 6, 6)
+        p.drawLine(c + QPointF(2.5, 2.5), c + QPointF(7, 7))
 
+    def _draw_home(self, p, r, pad):
         # ── idle view: clock (or timer) + weather + next meeting + stats
         now = datetime.now()
         lx = r.left() + pad + 2
@@ -5355,6 +5495,36 @@ class Island(QWidget):
             p.setBrush(color)
             p.drawRoundedRect(fill, 2.5, 2.5)
             y += 38
+        if self.m:
+            self._draw_nowplaying(p, QRectF(r.left() + pad, r.bottom() - 12 - 32, r.width() - 2 * pad - 8, 32))
+
+    def _draw_nowplaying(self, p, box):
+        """Slim strip on the Home page: the song keeps going, pause/skip without going back."""
+        self.buttons["toggle"] = QRectF(box.right() - 62, box.top(), 30, box.height())
+        self.buttons["next"] = QRectF(box.right() - 32, box.top(), 30, box.height())
+        self.buttons["np_open"] = QRectF(box.left(), box.top(), box.width() - 64, box.height())
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 255, 255, 34 if self.pressed == "np_open" else 20))
+        p.drawRoundedRect(box, 12, 12)
+        art = QRectF(box.left() + 7, box.top() + 6, box.height() - 12, box.height() - 12)
+        self.draw_art(p, art, 5)
+        tx = art.right() + 9
+        tw = box.right() - 70 - tx
+        f = font(12)
+        p.setFont(f)
+        p.setPen(FG)
+        line = self.m["title"] + (f"  ·  {self.m['artist']}" if self.m.get("artist") else "")
+        p.drawText(QRectF(tx, box.top(), tw, box.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                   QFontMetrics(f).elidedText(line, Qt.TextElideMode.ElideRight, int(tw)))
+        for name, icon, size in (("toggle", "pause" if self.playing() else "play", 13), ("next", "next", 12)):
+            c = self.buttons[name].center()
+            if self.pressed == name:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(255, 255, 255, 40))
+                p.drawEllipse(c, 13, 13)
+            self.draw_icon(p, icon, c, size, FG)
+        p.restore()
 
     def _file_icon(self, path):
         pm = self._icons.get(path)
