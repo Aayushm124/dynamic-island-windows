@@ -372,34 +372,52 @@ class PrivacyWatcher(QObject):
             self._stop.wait(self.interval)
 
 
-# ── a soft two-note chime (our own sound) ────────────────────────────────────
+# ── notification sound: a calm, warm marimba (our own sound) ───────────────
+# Two notes falling a pure 3:2 fifth (660 -> 440 Hz): no beating between them, a dark tone
+# (only the 1x and 4x wood partials + a soft body an octave down), a quick but click-free tap,
+# a natural fade and a little room. Made on the fly, nothing to ship.
 _CHIME = None
 
 
 def chime_wav():
     global _CHIME
     if _CHIME is None:
-        rate, frames = 44100, []
-        total = int(rate * 0.62)
-        notes = ((0.0, 1318.5), (0.11, 1760.0))           # E6 then A6, the second a touch later
-        for i in range(total):
-            t = i / rate
-            v = 0.0
-            for start, f in notes:
-                dt = t - start
-                if dt < 0:
-                    continue
-                env = min(1.0, dt / 0.004) * math.exp(-dt * 7.5)
-                v += env * (math.sin(2 * math.pi * f * dt) + 0.18 * math.sin(4 * math.pi * f * dt)
-                            + 0.06 * math.sin(6 * math.pi * f * dt))
-            frames.append(struct.pack("<h", int(max(-1.0, min(1.0, 0.26 * v)) * 32767)))
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as w:
+        rate, length, vol = 44100, 1.15, 0.30
+        a = 440.0
+        notes = ((0.0, a * 1.5), (0.19, a))
+        partials = ((0.5, 0.75, 1.4), (1, 1.0, 0.0), (4, 0.10, 38.0))   # (multiple, level, extra decay)
+        attack, decay = 0.006, 4.2
+        n = int(rate * length)
+        buf = [0.0] * n
+        for start, f in notes:
+            s0 = int(start * rate)
+            for i in range(s0, n):
+                dt = (i - s0) / rate
+                env = min(1.0, dt / attack) * math.exp(-dt * decay)
+                if env < 1e-4 and dt > attack:
+                    break
+                v = 0.0
+                for mult, amp, pd in partials:
+                    v += amp * math.exp(-dt * pd) * math.sin(2 * math.pi * f * mult * dt)
+                buf[i] += env * v
+        out = buf[:]                                   # small, soft room
+        for d_ms, g in ((47, 0.22), (83, 0.154), (131, 0.11), (197, 0.077)):
+            d, lp = int(rate * d_ms / 1000), 0.0
+            for i in range(d, n):
+                lp = lp * 0.7 + buf[i - d] * 0.3
+                out[i] += g * lp
+        fade = int(rate * 0.05)
+        for i in range(fade):
+            out[n - 1 - i] *= i / fade
+        peak = max(abs(x) for x in out) or 1.0
+        frames = b"".join(struct.pack("<h", int(x / peak * vol * 32767)) for x in out)
+        buf_io = io.BytesIO()
+        with wave.open(buf_io, "wb") as w:
             w.setnchannels(1)
             w.setsampwidth(2)
             w.setframerate(rate)
-            w.writeframes(b"".join(frames))
-        _CHIME = buf.getvalue()
+            w.writeframes(frames)
+        _CHIME = buf_io.getvalue()
     return _CHIME
 
 
