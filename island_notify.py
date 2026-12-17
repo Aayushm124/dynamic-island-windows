@@ -281,17 +281,18 @@ def nice_app(entry):
     return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", base)
 
 
-def scan_in_use(own_exe=""):
-    """{'camera': [(app, since)], 'mic': [(app, since)]} for apps using them right now."""
+def scan_in_use(own_exe="", errors=None):
+    """{'camera': [(app, since)], 'mic': [(app, since)]} for apps using them right now.
+    Windows records this per user (HKCU) and, on some PCs, machine-wide (HKLM): both are checked."""
     out = {"camera": [], "mic": []}
     if not IS_WINDOWS:
         return out
     import winreg
     own = (own_exe or "").lower().replace("\\", "#")
 
-    def visit(root, cap, res):
+    def visit(hive, root, res):
         try:
-            k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, root)
+            k = winreg.OpenKey(hive, root)
         except OSError:
             return
         with k:
@@ -303,7 +304,7 @@ def scan_in_use(own_exe=""):
                     break
                 i += 1
                 if name == "NonPackaged":
-                    visit(root + "\\NonPackaged", cap, res)
+                    visit(hive, root + "\\NonPackaged", res)
                     continue
                 try:
                     with winreg.OpenKey(k, name) as sk:
@@ -311,12 +312,16 @@ def scan_in_use(own_exe=""):
                         stop = winreg.QueryValueEx(sk, "LastUsedTimeStop")[0]
                 except OSError:
                     continue
+                except Exception as e:
+                    if errors is not None:
+                        errors.append(repr(e))
+                    continue
                 if start and not stop and (not own or name.lower() != own):
-                    since = filetime_to_dt(start)
-                    res.append((nice_app(name), since))
+                    res.append((nice_app(name), filetime_to_dt(start)))
 
-    visit(_CAP_KEY + "\\webcam", "camera", out["camera"])
-    visit(_CAP_KEY + "\\microphone", "mic", out["mic"])
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        visit(hive, _CAP_KEY + "\\webcam", out["camera"])
+        visit(hive, _CAP_KEY + "\\microphone", out["mic"])
     for cap in out:
         seen, uniq = set(), []
         for app, since in out[cap]:
@@ -330,8 +335,9 @@ def scan_in_use(own_exe=""):
 class PrivacyWatcher(QObject):
     changed = Signal(dict)
 
-    def __init__(self, own_exe="", interval=2.0):
+    def __init__(self, own_exe="", interval=2.0, log=lambda s: None):
         super().__init__()
+        self.log = log
         self.own_exe = own_exe
         self.interval = interval
         self._last = None
@@ -343,15 +349,26 @@ class PrivacyWatcher(QObject):
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self):
+        first, warned = True, False
         while not self._stop.is_set():
             try:
-                now = scan_in_use(self.own_exe)
+                errs = []
+                now = scan_in_use(self.own_exe, errs)
+                if errs and not warned:
+                    warned = True
+                    self.log(f"privacy: couldn't read some entries ({errs[0]})")
+                if first:
+                    first = False
+                    self.log(f"privacy: watching camera/mic (in use now: {[a for a, _ in now['camera']]}"
+                             f" / {[a for a, _ in now['mic']]})")
                 sig = ({a for a, _ in now["camera"]}, {a for a, _ in now["mic"]})
                 if sig != self._last:
                     self._last = sig
                     self.changed.emit(now)
-            except Exception:
-                pass
+            except Exception as e:
+                if not warned:
+                    warned = True
+                    self.log(f"privacy: scan failed ({e!r})")
             self._stop.wait(self.interval)
 
 

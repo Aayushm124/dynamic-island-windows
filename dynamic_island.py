@@ -6822,7 +6822,7 @@ def main():
     notif_watch.arrived.connect(island.on_notification)
     if pref("notif_on"):
         notif_watch.start()
-    privacy_watch = NOTE.PrivacyWatcher(own_exe=sys.executable if UPD.frozen() else "")
+    privacy_watch = NOTE.PrivacyWatcher(own_exe=sys.executable if UPD.frozen() else "", log=log)
     privacy_watch.changed.connect(island.on_privacy)
     privacy_watch.start()
     notif_menu = menu.addMenu("Notifications")
