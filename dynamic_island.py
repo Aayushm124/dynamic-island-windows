@@ -4222,7 +4222,7 @@ class Island(QWidget):
             (None if th == "off" else th)
         old_theme = self.fx.theme
         self.fx.set_theme(th)
-        # battery saver: fewer particles, slower frames, no glow
+        # battery saver: fewer particles, slower frames, a lighter glow
         b = self.batt
         self.saver = bool(pref("battery_saver") and b and not b.power_plugged)
         self.fx.density = 0.45 if self.saver else 1.0
@@ -4979,7 +4979,7 @@ class Island(QWidget):
 
     def _glow_on(self):
         st = glow_style()
-        return (st != "off" and not self.saver and self.mode != "search"
+        return (st != "off" and self.mode != "search"      # on battery it stays on, just lighter
                 and (self.playing() or pref("glow_always")))
 
     def _glow_color(self, t):
@@ -5092,7 +5092,7 @@ class Island(QWidget):
                 g.setColorAt(0.86, clear)
                 g.setColorAt(1.0, base)
             brush = QBrush(g)
-            steps = 7
+            steps = 3 if self.saver else 7
             for i in range(steps):
                 p.setOpacity(min(1.0, 0.05 + 0.16 * lv))
                 p.setPen(QPen(brush, soft * (i + 1) / steps))
@@ -5104,7 +5104,7 @@ class Island(QWidget):
             c = self._glow_color(t)
             if st in ("ripple", "ripple_art") and music:
                 self._draw_ripples(p, shape, r, QColor(c), strength)
-            steps = 7
+            steps = 3 if self.saver else 7
             for i in range(steps):            # stacked strokes = smooth fade from the edge inwards
                 c.setAlpha(int(min(255, 3 + 13 * lv)))
                 p.setPen(QPen(c, soft * (i + 1) / steps))
