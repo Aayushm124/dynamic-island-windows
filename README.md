@@ -8,7 +8,7 @@
 Live lyrics, music controls, search, Gemini AI, video calls with friends, seasonal themes and more,
 in a little pill at the top of your screen.
 
-[**⬇ Download for Windows**](../../releases/latest) · [User guide](docs/USER_GUIDE.md) · [Build from source](#build-from-source)
+[**Download for Windows**](../../releases/latest) · [User guide](docs/USER_GUIDE.md) · [Build from source](#build-from-source)
 
 <img src="docs/demo.gif" width="760" alt="The island showing live lyrics and expanding into a music player">
 
@@ -20,18 +20,18 @@ in a little pill at the top of your screen.
 
 | | |
 |---|---|
-| 🎵 **Music, everywhere** | Works with Spotify, YouTube in Chrome/Edge and any app in Windows' media controls. Album art, progress bar you can drag, play/pause/skip. |
-| 🎤 **Synced lyrics** | Karaoke-style lyrics right in the pill, with a glow that ripples to the beat. |
-| 🔎 **Search anything** | `Ctrl+Alt+Space`: apps, files, maths, websites, songs - even play a song on YouTube or Spotify without opening it. |
-| ✨ **Gemini AI** | Ask anything from the island. It knows the song that's playing and what you copied: *"what does this song mean?"*, *"summarise what I copied"*. Live lyric translation into English or Hindi. |
-| 📞 **Video calls & messages** | Call or message other Dynamic Island users with a friend code. Laptop to laptop, encrypted. |
-| 🎧 **Listen together** | Invite a friend and hear the same song at the same moment - on their Spotify or right in their island. Pause, skip and seek stay in sync. |
-| 📁 **Send files to friends** | Up to 500 MB, laptop to laptop, straight into their Downloads and file shelf. |
-| 📺 **Video in the island** | Leave a YouTube tab and the video keeps playing inside the island. |
-| ❄️ **Themes that follow the seasons** | Snow that settles on the clock (and a tiny snowplow that clears it), Diwali diyas and fireworks, Holi colours, monsoon rain, night stars. |
-| 🎧 **Earbuds battery** | Connect Bluetooth earbuds and see their battery, with low-battery warnings. |
-| 🪞 **Mirror** | Check how you look before a call - the camera is only on while it's open. |
-| 🧰 **Handy extras** | Weather, reminders ("remind me to call mom at 5pm"), Google Calendar alerts, timers, clipboard history, file shelf, download progress, volume & brightness bars. |
+| **Music, everywhere** | Works with Spotify, YouTube in Chrome/Edge and any app in Windows' media controls. Album art, progress bar you can drag, play/pause/skip. |
+| **Synced lyrics** | Karaoke-style lyrics right in the pill, with a glow that ripples to the beat. |
+| **Search anything** | `Ctrl+Alt+Space`: apps, files, maths, websites, songs - even play a song on YouTube or Spotify without opening it. |
+| **Gemini AI** | Ask anything from the island. It knows the song that's playing and what you copied: *"what does this song mean?"*, *"summarise what I copied"*. Live lyric translation into English or Hindi. |
+| **Video calls & messages** | Call or message other Dynamic Island users with a friend code. Laptop to laptop, encrypted. |
+| **Listen together** | Invite a friend and hear the same song at the same moment - on their Spotify or right in their island. Pause, skip and seek stay in sync. |
+| **Send files to friends** | Up to 500 MB, laptop to laptop, straight into their Downloads and file shelf. |
+| **Video in the island** | Leave a YouTube tab and the video keeps playing inside the island. |
+| **Themes that follow the seasons** | Snow that settles on the clock (and a tiny snowplow that clears it), Diwali diyas and fireworks, Holi colours, monsoon rain, night stars. |
+| **Earbuds battery** | Connect Bluetooth earbuds and see their battery, with low-battery warnings. |
+| **Mirror** | Check how you look before a call - the camera is only on while it's open. |
+| **Handy extras** | Weather, reminders ("remind me to call mom at 5pm"), Google Calendar alerts, timers, clipboard history, file shelf, download progress, volume & brightness bars. |
 
 <p align="center">
   <img src="docs/themes.png" width="49%" alt="Seasonal themes">
@@ -75,15 +75,15 @@ Change any of them: right-click the island → **Shortcuts…**  ·  Everything 
 
 - **Updates install themselves.** About once a day the island checks for a new release. When there is one,
   it shows *"Update available"* - one click downloads it, swaps it in and restarts. (Right-click → **Check for updates** to check now.)
-- **News from the developer.** Short messages (like *"NO SPOILERS!! 🤐"*) can pop up in the island, once each.
+- **News from the developer.** Short messages (like *"NO SPOILERS!!"*) can pop up in the island, once each.
   Turn them off: right-click → **Announcements from the developer**.
 
 **Posting an announcement (maintainers):** edit [`announcements.json`](announcements.json) on GitHub, add a message with a
 new `id`, and commit. Islands pick it up within a few hours:
 
 ```json
-{ "id": "doomsday-no-spoilers", "title": "Doomsday is out! 🍿",
-  "text": "Seen it already? NO SPOILERS for the rest of us!! 🤐",
+{ "id": "doomsday-no-spoilers", "title": "Doomsday is out!",
+  "text": "Seen it already? NO SPOILERS for the rest of us!!",
   "start": "2026-12-17", "end": "2026-12-24" }
 ```
 `start` / `end` (optional) limit the days it shows; `link` (optional, https) opens when it's clicked;
