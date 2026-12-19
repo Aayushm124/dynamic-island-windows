@@ -3065,13 +3065,29 @@ class Island(QWidget):
             webbrowser.open(info.get("page") or UPD.RELEASES_PAGE)
             return
         self._downloading = True
-        self.show_alert("update", "Downloading update…", "0%", BLUE, 600000)
+        self.show_alert("update", "Downloading update…", "0%", BLUE, 3600000)
         self.updater.download(info)
 
-    def on_update_progress(self, pct):
+    def _update_line(self, title, sub):
+        """Keep the download visible: if another alert took the island meanwhile, bring it back."""
         if self.mode == "alert" and self.alert and self.alert[0] == "update":
-            self.alert = ("update", f"Downloading {self.update_info['version']}…", f"{pct}%", BLUE)
+            self.alert = ("update", title, sub, BLUE)
             self.update()
+        elif not getattr(self, "_update_reshow", False):
+            self._update_reshow = True
+            def back():
+                self._update_reshow = False
+                if getattr(self, "_downloading", False):
+                    self.show_alert("update", title, sub, BLUE, 3600000)
+            self._when_free(back)
+
+    def on_update_progress(self, pct):
+        if getattr(self, "_downloading", False) and self.update_info:
+            self._update_line(f"Downloading {self.update_info['version']}…", f"{pct}%")
+
+    def on_update_retrying(self, pct):
+        if getattr(self, "_downloading", False):
+            self._update_line("Connection dropped · resuming…", f"{pct}%")
 
     def on_update_ready(self, path):
         if self.mode == "alert":
@@ -6688,6 +6704,7 @@ def main():
     updater.up_to_date.connect(island.on_up_to_date)
     updater.failed.connect(island.on_update_failed)
     updater.progress.connect(island.on_update_progress)
+    updater.retrying.connect(island.on_update_retrying)
     updater.ready.connect(island.on_update_ready)
     news = UPD.News(APP_VERSION, lambda: pref("news_seen") or [], log)
     island.news = news

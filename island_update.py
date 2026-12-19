@@ -10,6 +10,7 @@ Nothing about the user is sent: these are plain downloads of public files.
 """
 import os
 import sys
+import glob
 import json
 import time
 import subprocess
@@ -108,6 +109,7 @@ class Updater(QObject):
     failed = Signal(str)
     progress = Signal(int)         # 0..100 while downloading
     ready = Signal(str)            # path of the downloaded new .exe
+    retrying = Signal(int)         # connection dropped at this %, resuming
 
     def __init__(self, version, log=lambda m: None):
         super().__init__()
@@ -157,34 +159,83 @@ class Updater(QObject):
         threading.Thread(target=self._download, args=(info,), daemon=True).start()
 
     def _download(self, info):
+        """Download the new .exe, picking up where it left off whenever the connection drops - on
+        shaky Wi-Fi a 240 MB file rarely arrives in one go. The partial file is kept (per version),
+        so even closing the island and trying again later resumes instead of starting from zero."""
         target = os.path.splitext(exe_path())[0] + ".new.exe"
+        part = target + f".{info.get('version', 'x')}.part"
+        for old in glob.glob(target + ".*.part"):          # leftovers from other versions
+            if old != part:
+                try:
+                    os.remove(old)
+                except OSError:
+                    pass
+        size = int(info.get("size") or 0)
+        fails, last = 0, -1
         try:
-            req = urllib.request.Request(info["url"], headers={"User-Agent": UA["User-Agent"]})
-            with urllib.request.urlopen(req, timeout=30) as r, open(target, "wb") as f:
-                total = int(r.headers.get("Content-Length") or info.get("size") or 0)
-                got, last = 0, -1
-                while True:
-                    chunk = r.read(256 * 1024)
-                    if not chunk:
+            while True:
+                have = os.path.getsize(part) if os.path.exists(part) else 0
+                if size and have >= size:
+                    break
+                headers = {"User-Agent": UA["User-Agent"]}
+                if have:
+                    headers["Range"] = f"bytes={have}-"
+                try:
+                    req = urllib.request.Request(info["url"], headers=headers)
+                    with urllib.request.urlopen(req, timeout=45) as r:
+                        resumed = have and r.status == 206
+                        if not resumed:
+                            have = 0                        # server sent the whole file again
+                        if not size:
+                            size = int(r.headers.get("Content-Length") or 0) + have
+                        if have:
+                            self.log(f"update: resuming at {have // (1 << 20)} MB")
+                        with open(part, "ab" if resumed else "wb") as f:
+                            while True:
+                                chunk = r.read(256 * 1024)
+                                if not chunk:
+                                    break
+                                f.write(chunk)
+                                have += len(chunk)
+                                fails = 0                   # it's moving again
+                                pct = int(have * 100 / size) if size else 0
+                                if pct != last:
+                                    last = pct
+                                    self.progress.emit(min(pct, 99))
+                    if not size or have >= size:
                         break
-                    f.write(chunk)
-                    got += len(chunk)
-                    pct = int(got * 100 / total) if total else 0
-                    if pct != last:
-                        last = pct
-                        self.progress.emit(pct)
-            with open(target, "rb") as f:
+                    raise IOError("connection closed early")
+                except urllib.error.HTTPError as e:
+                    if e.code == 416:                        # asked past the end: start over cleanly
+                        os.remove(part)
+                        continue
+                    if e.code in (403, 404, 410):
+                        raise
+                    fails += 1
+                    err = e
+                except Exception as e:                       # timeouts, resets, Wi-Fi blips
+                    fails += 1
+                    err = e
+                else:
+                    continue
+                self.log(f"update: connection dropped ({err!r}), retry {fails}")
+                if fails > 12:
+                    raise err
+                self.retrying.emit(last if last >= 0 else 0)
+                time.sleep(min(30, 2 * fails))
+            with open(part, "rb") as f:
                 head = f.read(2)
-            if head != b"MZ" or (info.get("size") and os.path.getsize(target) != info["size"]):
+            if head != b"MZ" or (size and os.path.getsize(part) != size):
+                os.remove(part)
                 raise IOError("the download was incomplete")
+            if os.path.exists(target):
+                os.remove(target)
+            os.replace(part, target)
+            self.progress.emit(100)
             self.ready.emit(target)
         except Exception as e:
             self.log(f"update: download failed ({e!r})")
-            try:
-                os.remove(target)
-            except OSError:
-                pass
-            self.failed.emit("The update didn't download - try again later")
+            self.failed.emit("The update stopped - try again and it'll pick up where it left off")
         finally:
             self.busy = False
 
