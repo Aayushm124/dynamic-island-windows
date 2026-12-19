@@ -76,6 +76,7 @@ import island_call as CALL  # noqa: E402  (video calls + messages between island
 import island_update as UPD  # noqa: E402  (updates + announcements from GitHub)
 import island_remind as REM  # noqa: E402  ("remind me to ... at 5pm")
 import island_notify as NOTE  # noqa: E402  (notifications from other apps, camera/mic dots)
+import island_cricket as CRK  # noqa: E402  (live cricket scores for your teams)
 import island_together as TOG  # noqa: E402  (listen together + send files to friends)
 
 # Use Windows' own certificate check for HTTPS (Spotify, lyrics, YouTube). Python's
@@ -157,7 +158,8 @@ PREF_DEFAULTS = {"theme": "auto", "glass": False, "karaoke": True, "glow": True,
                  "last_version": "", "update_skip": "", "my_code": "", "my_name": "", "friends": [],
                  "gemini_key": "", "ai_speed": "fast", "lyrics_translate": "off", "translate_to": "English",
                  "notif_on": True, "notif_apps": list(NOTE.DEFAULT_APPS), "notif_text": True,
-                 "notif_sound": True, "notif_mute": {}, "notif_banner_asked": [], "privacy_dots": True}
+                 "notif_sound": True, "notif_mute": {}, "notif_banner_asked": [], "privacy_dots": True,
+                 "cricket_on": True, "cricket_teams": ["india"]}
 SIZE_MIRROR = QSize(380, 232)
 SIZE_RING = QSize(430, 78)
 SIZE_CALL, SIZE_CALL_BIG = QSize(512, 300), QSize(848, 492)
@@ -1575,6 +1577,7 @@ class Island(QWidget):
         self.notifs = []                 # unread notifications from other apps, newest first
         self._notif_cur = None           # the one on screen
         self.privacy = {"camera": [], "mic": []}     # apps using the camera / microphone now
+        self.cricket = None              # live match of a team you follow (island_cricket.summarize)
         self.updater = self.news = None
         self.listen = None               # TOG.Listen
         self.files = None                # TOG.Files
@@ -1723,7 +1726,8 @@ class Island(QWidget):
                     base = QSize(base.width(), base.height() + 20)
             else:
                 extra_lines = sum(1 for x in (self._next_event() and not self.timer,
-                                              self.notifs and not self.timer, self._in_use_text()) if x)
+                                              self.notifs and not self.timer, self._in_use_text(),
+                                              self.cricket and not self.timer) if x)
                 base = QSize(SIZE_EXPANDED.width() + (20 if self.m else 0),
                              SIZE_EXPANDED.height() + 20 * extra_lines
                              + (NOWPLAY_H if self.m else 0))
@@ -1742,7 +1746,7 @@ class Island(QWidget):
                 if not (self.batt and kind in ("charge", "battery", "low")):
                     return QSize(int(max(SIZE_ALERT.width(), min(560, need))), SIZE_ALERT.height())
             return SIZE_ALERT
-        dots = self._dots_w()
+        dots = self._dots_w() + self._cricket_w()
         if self.playing():
             extra = (self._timer_chip_width() if self.timer else 0) + dots
             if self.has_lyrics():
@@ -2876,6 +2880,43 @@ class Island(QWidget):
             rows = [{"kind": "notifinfo", "title": "No new notifications", "target": "",
                      "sub": "Right-click the island > Notifications to choose apps"}]
         return rows
+
+    # ── cricket ──────────────────────────────────────────────────────────
+    def on_cricket(self, s):
+        self.cricket = s if pref("cricket_on") else None
+        self.animate(keep_fade=True)
+        self.update()
+
+    def _cricket_text(self):
+        return (self.cricket or {}).get("chip") or ""
+
+    def _cricket_w(self):
+        t = self._cricket_text()
+        if not t:
+            return 0
+        return 30 + self._steady_width(font(12.5, QFont.Weight.DemiBold), t)
+
+    def _draw_cricket_ball(self, p, c, r):
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(214, 56, 48))
+        p.drawEllipse(c, r, r)
+        pen = QPen(QColor(255, 235, 220, 200), max(1.0, r * 0.18))
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawArc(QRectF(c.x() - r * 1.55, c.y() - r * 0.9, r * 1.6, r * 1.8), -60 * 16, 120 * 16)
+        p.drawArc(QRectF(c.x() - r * 0.05, c.y() - r * 0.9, r * 1.6, r * 1.8), 120 * 16, 120 * 16)
+        p.restore()
+
+    def _draw_cricket_chip(self, p, rect):
+        t = self._cricket_text()
+        f = font(12.5, QFont.Weight.DemiBold)
+        tw = QFontMetrics(f).horizontalAdvance(t)
+        x = rect.right() - 8 - tw
+        self._draw_cricket_ball(p, QPointF(x - 11, rect.center().y()), 5.5)
+        p.setFont(f)
+        p.setPen(FG if (self.cricket or {}).get("status") == "live" else DIM)
+        p.drawText(QRectF(x, rect.top(), tw + 2, rect.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, t)
 
     # ── camera / microphone in use ───────────────────────────────────────
     def on_privacy(self, d):
@@ -4886,6 +4927,10 @@ class Island(QWidget):
                 else:
                     self.notifs = [x for x in self.notifs if x["id"] != n["id"]]
             return
+        if rect and rect.contains(e.position()) and name in ("cricket_open", "cricket_credit"):
+            url = CRK.SITE if name == "cricket_credit" or not self.cricket else self.cricket.get("url") or CRK.SITE
+            webbrowser.open(url)
+            return
         if rect and rect.contains(e.position()) and name == "notif_list":
             self.open_search(kind="notifs")
             return
@@ -4964,8 +5009,10 @@ class Island(QWidget):
         elif self.mode == "notif":
             self.draw_notif(p, cr)
         else:
-            dw = self._dots_w()
-            self.draw_compact(p, cr.adjusted(0, 0, -dw, 0) if dw else cr)
+            dw, kw = self._dots_w(), self._cricket_w()
+            self.draw_compact(p, cr.adjusted(0, 0, -(dw + kw), 0) if dw + kw else cr)
+            if kw:
+                self._draw_cricket_chip(p, QRectF(cr.right() - dw - kw, cr.top(), kw, cr.height()))
             if dw:
                 self._draw_privacy_dots(p, QPointF(cr.right() - dw + 4, cr.center().y()))
         p.setOpacity(1.0)
@@ -5748,6 +5795,25 @@ class Island(QWidget):
                 label = f"{n} new notification" + ("s" if n > 1 else "")
                 p.drawText(QRectF(lx + 24, y, lw2, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, label)
                 self.buttons["notif_list"] = QRectF(lx, y - 2, 24 + QFontMetrics(f2).horizontalAdvance(label) + 6, 22)
+                y += 22
+            if self.cricket:
+                self._draw_cricket_ball(p, QPointF(lx + 7, y + 9), 5.5)
+                f2, fc = font(12.5, QFont.Weight.DemiBold), font(10)
+                credit = "SportScore"
+                cw = QFontMetrics(fc).horizontalAdvance(credit)
+                text = self.cricket.get("line") or self.cricket.get("chip") or ""
+                avail = lw2 + 24 - 20 - cw - 6
+                shown = QFontMetrics(f2).elidedText(text, Qt.TextElideMode.ElideRight, int(avail))
+                sw = QFontMetrics(f2).horizontalAdvance(shown)
+                p.setFont(f2)
+                p.setPen(FG)
+                p.drawText(QRectF(lx + 20, y, sw + 2, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, shown)
+                self.buttons["cricket_open"] = QRectF(lx, y - 2, 20 + sw + 2, 22)
+                cx = lx + 20 + sw + 6
+                p.setFont(fc)
+                p.setPen(DIM)
+                p.drawText(QRectF(cx, y + 1, cw + 2, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, credit)
+                self.buttons["cricket_credit"] = QRectF(cx - 2, y - 2, cw + 6, 22)
                 y += 22
             use = self._in_use_text()
             if use:
@@ -6873,6 +6939,55 @@ def main():
     notif_menu.aboutToShow.connect(fill_notif_menu)
     fill_notif_menu()
 
+    # live cricket scores for the teams you follow (data: SportScore)
+    cricket = CRK.CricketWatcher(lambda: list(pref("cricket_teams") or []), log)
+    cricket.update.connect(island.on_cricket)
+    if pref("cricket_on"):
+        cricket.start()
+    cricket_menu = menu.addMenu("Cricket")
+
+    def fill_cricket_menu():
+        cricket_menu.clear()
+        a = cricket_menu.addAction("Show live scores")
+        a.setCheckable(True)
+        a.setChecked(bool(pref("cricket_on")))
+
+        def on_off(on):
+            set_pref("cricket_on", bool(on))
+            cricket.start() if on else cricket.stop()
+        a.toggled.connect(on_off)
+        cricket_menu.addSeparator()
+        cricket_menu.addSection("Follow these teams")
+        mine = list(pref("cricket_teams") or [])
+        names = dict(CRK.POPULAR)
+        extra = [(s_, s_.replace("-", " ").title()) for s_ in mine if s_ not in names]
+        for slug, name in CRK.POPULAR + extra:
+            act = cricket_menu.addAction(name)
+            act.setCheckable(True)
+            act.setChecked(slug in mine)
+
+            def flip(on, slug=slug):
+                cur = [t for t in (pref("cricket_teams") or []) if t != slug]
+                set_pref("cricket_teams", cur + [slug] if on else cur)
+                cricket.refresh()
+            act.toggled.connect(flip)
+
+        def add_team():
+            from PySide6.QtWidgets import QInputDialog
+            name, ok = QInputDialog.getText(None, "Follow a team",
+                                            "Team name, as on SportScore (e.g. Mumbai Indians, Perth Scorchers):")
+            if ok and name.strip():
+                slug = CRK.slugify(name)
+                cur = [t for t in (pref("cricket_teams") or []) if t != slug]
+                set_pref("cricket_teams", cur + [slug])
+                cricket.refresh()
+                island.show_alert("ok", f"Following {name.strip()}", "Its live score shows in the island", GREEN, 2500)
+        cricket_menu.addAction("Add another team…", add_team)
+        cricket_menu.addSeparator()
+        cricket_menu.addAction("Scores from SportScore", lambda: webbrowser.open(CRK.SITE))
+    cricket_menu.aboutToShow.connect(fill_cricket_menu)
+    fill_cricket_menu()
+
     # weather + screen brightness
     weather = X.Weather(lambda: _settings, save_settings, log, WEATHER_CITY)
     weather.updated.connect(island.on_weather)
@@ -6880,7 +6995,7 @@ def main():
     brightness = X.BrightnessWatcher()
     brightness.changed.connect(island.on_brightness)
     brightness.start()
-    island._keep = (weather, brightness, cal_state, notif_watch, privacy_watch)
+    island._keep = (weather, brightness, cal_state, notif_watch, privacy_watch, cricket)
     menu.addSeparator()
     if IS_WINDOWS:
         try:  # keep the startup entry pointing at this copy (.exe or moved folder)

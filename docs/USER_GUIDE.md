@@ -59,6 +59,13 @@ Hover the island to open it. While a song plays it opens on **Music**.
 - **Ctrl + scroll** over the island turns the volume up or down.
 - Next time you hover, it opens on Music again. With nothing playing, it opens straight on Home.
 
+## Live cricket scores
+While a team you follow is playing, its live score sits in the pill, e.g. `IND 148/1 (24)`.
+Hover and scroll up to Home for the full line (`IND 148/1 (24) · need 164`); click it to open the match.
+When the match ends, the result stays for 30 minutes (`IND won by 7 wkts`).
+- Right-click > **Cricket** to tick your teams (India is on to start) or **Add another team…** by name.
+- Scores update every minute during a match. Data: [SportScore](https://sportscore.com/) (free, no sign-up).
+
 ## Notifications from your apps
 WhatsApp messages (and any app you switch on) show up in the island with a soft chime.
 - Hover a notification to read all of it, then **Open**, **Dismiss** or **Mute for 1 hour**.
