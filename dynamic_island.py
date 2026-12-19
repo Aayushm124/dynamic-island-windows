@@ -77,6 +77,7 @@ import island_update as UPD  # noqa: E402  (updates + announcements from GitHub)
 import island_remind as REM  # noqa: E402  ("remind me to ... at 5pm")
 import island_notify as NOTE  # noqa: E402  (notifications from other apps, camera/mic dots)
 import island_cricket as CRK  # noqa: E402  (live cricket scores for your teams)
+import island_pet as PET  # noqa: E402  (Momo, the pet monkey)
 import island_together as TOG  # noqa: E402  (listen together + send files to friends)
 
 # Use Windows' own certificate check for HTTPS (Spotify, lyrics, YouTube). Python's
@@ -159,7 +160,7 @@ PREF_DEFAULTS = {"theme": "auto", "glass": False, "karaoke": True, "glow": True,
                  "gemini_key": "", "ai_speed": "fast", "lyrics_translate": "off", "translate_to": "English",
                  "notif_on": True, "notif_apps": list(NOTE.DEFAULT_APPS), "notif_text": True,
                  "notif_sound": True, "notif_mute": {}, "notif_banner_asked": [], "privacy_dots": True,
-                 "cricket_on": True, "cricket_teams": ["india"]}
+                 "cricket_on": True, "cricket_teams": ["india"], "pet_on": True}
 SIZE_MIRROR = QSize(380, 232)
 SIZE_RING = QSize(430, 78)
 SIZE_CALL, SIZE_CALL_BIG = QSize(512, 300), QSize(848, 492)
@@ -1578,6 +1579,7 @@ class Island(QWidget):
         self._notif_cur = None           # the one on screen
         self.privacy = {"camera": [], "mic": []}     # apps using the camera / microphone now
         self.cricket = None              # live match of a team you follow (island_cricket.summarize)
+        self.pet = None                  # Momo's window (island_pet.PetWindow), set up in main()
         self.updater = self.news = None
         self.listen = None               # TOG.Listen
         self.files = None                # TOG.Files
@@ -2633,9 +2635,11 @@ class Island(QWidget):
                 "listen", f"{name} wants to listen together", sub + "  ·  click to join", BLUE, 15000,
                 action=lambda: self.listen.join(info["code"])))
         elif kind == "joined":
+            self._pet_earn("listen", 1, daily_cap=2)
             how = "on your Spotify" if info.get("engine") == "spotify" else "here in the island"
             self._when_free(lambda: self.show_alert("listen", f"Listening with {name}", how, GREEN, 3000))
         elif kind == "guest_joined":
+            self._pet_earn("listen", 1, daily_cap=2)
             self._when_free(lambda: self.show_alert("listen", f"{name} joined", "You're listening together", GREEN, 3000))
         elif kind == "guest_declined":
             self._when_free(lambda: self.show_alert("listen", f"{name} can't listen now", "", ORANGE, 2600))
@@ -2881,6 +2885,31 @@ class Island(QWidget):
                      "sub": "Right-click the island > Notifications to choose apps"}]
         return rows
 
+    # ── Momo, the pet ────────────────────────────────────────────────────
+    def _pet_earn(self, reason, n=1, daily_cap=None):
+        if not self.pet or not pref("pet_on"):
+            return 0
+        got = self.pet.state.earn(reason, n, daily_cap)
+        if got:
+            self.pet.celebrate(got)
+        return got
+
+    def _reminder_done(self, rid):
+        if self.reminders.remove(rid):
+            self._pet_earn("reminder", 1, daily_cap=10)
+
+    def pet_context(self):
+        hour = datetime.now().hour
+        idle = self.pet.idle_seconds() if self.pet else 0
+        hidden = (not pref("pet_on") or not self.isVisible() or self.mode in ("video", "mirror", "search")
+                  or self.windowOpacity() < 0.05)
+        return {"visible": not hidden, "playing": self.playing(), "level": float(self.level),
+                "beat": float(self.beat), "focus": bool(self.timer),
+                "away": idle > 600, "night_idle": (hour < 6 and idle > 60)}
+
+    def pet_anchor(self):
+        return self.geometry()
+
     # ── cricket ──────────────────────────────────────────────────────────
     def on_cricket(self, s):
         self.cricket = s if pref("cricket_on") else None
@@ -3004,7 +3033,7 @@ class Island(QWidget):
         self.alert_timer.stop()
         self.mode = "compact"                    # let it replace a passing alert
         self.show_alert("remind", x["text"], sub, ORANGE, 30000,
-                        action=lambda rid=x["id"]: self.reminders.remove(rid))
+                        action=lambda rid=x["id"]: self._reminder_done(rid))
         log(f"reminders: showing {x['id']} (time {x.get('shows', 0) + 1})")
 
     # ── updates + announcements ──────────────────────────────────────────
@@ -4289,7 +4318,12 @@ class Island(QWidget):
             X.play_alarm()
             if self.mode == "expanded" and not self.pinned:
                 self.mode = "compact"
-            self.show_alert("timer", "Time's up", X.nice_duration(total), ORANGE, 8000, action=lambda: None)
+            sub = X.nice_duration(total)
+            got = self._pet_earn("focus", int(total // 1500) or (1 if total >= 600 else 0))
+            if got:
+                sub += f"  ·  +{PET.banana_count(got)} for {self.pet.state.name}"
+                self.pet.break_until = time.time() + 600       # step away now: a bonus banana
+            self.show_alert("timer", "Time's up", sub, ORANGE, 8000, action=lambda: None)
         # reminders
         self._check_reminders()
         # calendar
@@ -6988,6 +7022,29 @@ def main():
     cricket_menu.aboutToShow.connect(fill_cricket_menu)
     fill_cricket_menu()
 
+    # Momo, the pet monkey that leans on the island
+    pet_state = PET.PetState(os.path.join(DATA_DIR, "pet.json"), log)
+    island.pet = PET.PetWindow(pet_state, island.pet_context, island.pet_anchor, log, font_fn=font)
+    app.aboutToQuit.connect(pet_state.save)
+    pet_menu = menu.addMenu("Pet")
+
+    def fill_pet_menu():
+        pet_menu.clear()
+        st = pet_state
+        a = pet_menu.addAction(f"Show {st.name}")
+        a.setCheckable(True)
+        a.setChecked(bool(pref("pet_on")))
+        a.toggled.connect(lambda on: set_pref("pet_on", bool(on)))
+        f = pet_menu.addAction(f"Feed {st.name}  ({PET.banana_count(st.bananas)})", island.pet.feed)
+        f.setEnabled(st.bananas > 0 and st.hunger < 99.5)
+        pet_menu.addAction("Rename…", island.pet.card.rename)
+        pet_menu.addSeparator()
+        pet_menu.addAction("How to earn bananas", lambda: island.show_alert(
+            "remind", "Earn bananas", "Finish a timer · take your break · tick off a reminder · come back daily",
+            ORANGE, 7000))
+    pet_menu.aboutToShow.connect(fill_pet_menu)
+    fill_pet_menu()
+
     # weather + screen brightness
     weather = X.Weather(lambda: _settings, save_settings, log, WEATHER_CITY)
     weather.updated.connect(island.on_weather)
@@ -6995,7 +7052,7 @@ def main():
     brightness = X.BrightnessWatcher()
     brightness.changed.connect(island.on_brightness)
     brightness.start()
-    island._keep = (weather, brightness, cal_state, notif_watch, privacy_watch, cricket)
+    island._keep = (weather, brightness, cal_state, notif_watch, privacy_watch, cricket, pet_state)
     menu.addSeparator()
     if IS_WINDOWS:
         try:  # keep the startup entry pointing at this copy (.exe or moved folder)

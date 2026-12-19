@@ -118,6 +118,7 @@ Everyone's island then offers the update.
 |---|---|
 | `dynamic_island.py` | The island: window, drawing, music, search, menus |
 | `island_extras.py` | Themes and effects, weather, calendar, timers, downloads, volume |
+| `island_pet.py` | Momo the pet monkey: drawing, moods, hunger and bananas, hover card |
 | `island_cricket.py` | Live cricket scores for the teams you follow (data: [SportScore](https://sportscore.com/)) |
 | `island_notify.py` | Notifications from other apps (reads Windows' own notification list) and camera/mic dots |
 | `island_remind.py` | Reminders: understands "remind me ... in 20 min / at 5pm / tomorrow", keeps them across restarts |

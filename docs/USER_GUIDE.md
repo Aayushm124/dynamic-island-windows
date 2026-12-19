@@ -59,6 +59,23 @@ Hover the island to open it. While a song plays it opens on **Music**.
 - **Ctrl + scroll** over the island turns the volume up or down.
 - Next time you hover, it opens on Music again. With nothing playing, it opens straight on Home.
 
+## Momo, your pet monkey
+Momo leans on the right end of the island and reacts to what you're doing:
+headphones and head-bobbing while music plays, glasses and a tiny book while a **timer** runs
+(that's focus mode), snoozing late at night or when you're away, and a droopy face with an empty
+bowl when it's hungry. Its eyes follow your cursor. **Click** to pat it, **double-click** for a trick,
+**hover** for its card (hunger, mood, bananas, streak, **Feed**, **Rename**).
+
+**Earn bananas** by doing good things:
+- finish a timer: +1 for every 25 minutes (at least 10 minutes; stopping early earns nothing)
+- take your break: +1 if you step away for 3+ minutes within 10 minutes of finishing a timer
+- tick off a reminder: +1
+- open the island each day: +1, and +1 more every 3rd day of a streak
+- listen together with a friend: +1 (twice a day)
+
+Hunger drops slowly (a full Momo lasts about a day) and pauses while your PC is off. Momo never gets
+sick and never nags. Right-click > **Pet** to feed, rename or hide it.
+
 ## Live cricket scores
 While a team you follow is playing, its live score sits in the pill, e.g. `IND 148/1 (24)`.
 Hover and scroll up to Home for the full line (`IND 148/1 (24) · need 164`); click it to open the match.
