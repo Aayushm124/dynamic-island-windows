@@ -206,7 +206,8 @@ def draw_monkey(p, rect, eyes="open", mouth="smile", tilt=0.0, hold="", wear="",
     p.rotate(tilt)
     p.translate(-58, -100)
     _fill(p, BROWN)
-    p.drawEllipse(QPointF(58, 104), 24, 21)
+    p.drawEllipse(QPointF(58, 103), 24, 22)
+    p.drawEllipse(QPointF(58, 84), 15, 10)            # neck: head and body always join
     _fill(p, LIGHT)
     p.drawEllipse(QPointF(58, 108), 14, 13)
     if hold == "up":
