@@ -179,6 +179,7 @@ GREEN = QColor(48, 209, 88)
 RED = QColor(255, 69, 58)
 YELLOW = QColor(255, 214, 10)
 ORANGE = QColor(255, 159, 10)
+PURPLE = QColor(191, 90, 242)
 BLUE = QColor(10, 132, 255)
 ICE = QColor(178, 210, 250)          # clock colour in winter, so the snow on it stands out
 FONT_FAMILIES = ["Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", "Arial"]
@@ -1534,6 +1535,8 @@ class Island(QWidget):
         self._prev_raw = 0.0
         self.alert_action = None
         self.timer = None
+        self.focus = None                # a focus session: notifications wait, Momo studies
+        self._focus_held = []
         self.clips = []
         self._ignore_clip = None
         self.shelf = [f for f in (_settings.get("shelf") or []) if os.path.exists(f)]
@@ -2747,6 +2750,10 @@ class Island(QWidget):
         self.notifs.insert(0, n)
         del self.notifs[20:]
         log(f"notify: {n['app']} notification")
+        if self.focus:                              # silenced: shown as one summary when focus ends
+            self._focus_held.append(n)
+            self.update()
+            return
         self._when_free(lambda n=n: self._show_notif(n))
         aumid = n.get("aumid", "")
         asked = pref("notif_banner_asked") or []
@@ -2898,13 +2905,92 @@ class Island(QWidget):
         if self.reminders.remove(rid):
             self._pet_earn("reminder", 1, daily_cap=10)
 
+    # ── focus ────────────────────────────────────────────────────────────
+    def start_focus(self, minutes=None):
+        """Start focusing, with a timer (minutes) or open-ended (None)."""
+        if self.focus:
+            self.end_focus()
+        now = time.monotonic()
+        secs = int(minutes * 60) if minutes else None
+        self.focus = {"start": now, "end": now + secs if secs else None, "total": secs, "marks": 0, "earned": 0}
+        self._focus_held = []
+        log(f"focus: started ({minutes or 'no'} timer)")
+        self.show_alert("focus", "Focus on", (f"{minutes} min" if minutes else "No timer")
+                        + " · notifications will wait", PURPLE, 3500)
+        self.animate(keep_fade=True)
+        self.update()
+
+    def focus_status(self):
+        if not self.focus:
+            return ""
+        if self.focus["end"]:
+            left = max(0, self.focus["end"] - time.monotonic())
+            return f"{int(left // 60) + (1 if left % 60 else 0)} min left"
+        return f"{int((time.monotonic() - self.focus['start']) // 60)} min so far"
+
+    def _tick_focus(self):
+        f = self.focus
+        if not f:
+            return
+        now = time.monotonic()
+        due = int((now - f["start"]) // 1500)          # +1 banana for every 25 focused minutes
+        if due > f["marks"]:
+            f["marks"] = due
+            f["earned"] += self._pet_earn("focus", 1, daily_cap=16)
+        if f["end"] and now >= f["end"]:
+            self.end_focus(finished=True)
+
+    def end_focus(self, finished=False):
+        f = self.focus
+        if not f:
+            return
+        self.focus = None
+        spent = time.monotonic() - f["start"]
+        if not f["earned"] and spent >= 600:            # 10+ minutes still earns one
+            f["earned"] += self._pet_earn("focus", 1, daily_cap=16)
+        if self.pet and spent >= 600:
+            self.pet.break_until = time.time() + 600     # step away now: a bonus banana
+        mins = max(1, int(round(spent / 60)))
+        log(f"focus: ended after {mins} min ({'done' if finished else 'stopped'}), +{f['earned']}")
+        held, self._focus_held = self._focus_held, []
+        got = f"  ·  +{PET.banana_count(f['earned'])}" if f["earned"] else ""
+        if finished:
+            NOTE.play_chime()
+            self.show_alert("focus", "Focus done", f"Click for a 5-min break{got}",
+                            PURPLE, 15000, action=self.start_break)
+        else:
+            self.show_alert("focus", "Focus ended", f"{mins} min{got}", PURPLE, 4000)
+        if held:
+            self._when_free(lambda held=held: self._show_held_notifs(held))
+        self.animate(keep_fade=True)
+        self.update()
+
+    def start_break(self):
+        self.timer = {"kind": "timer", "end": time.monotonic() + 300, "total": 300, "break": True}
+        self.show_alert("timer", "Break · 5 min", "Stretch, drink some water, look away from the screen",
+                        ORANGE, 4000)
+        self.animate(keep_fade=True)
+
+    def _show_held_notifs(self, held):
+        held = [n for n in held if n in self.notifs]
+        if not held:
+            return
+        apps = {}
+        for n in held:
+            apps[n["app"]] = apps.get(n["app"], 0) + 1
+        sub = ", ".join(f"{a} ({c})" if c > 1 else a for a, c in list(apps.items())[:3])
+        word = "notification" if len(held) == 1 else "notifications"
+        self.show_alert("notifsum", f"{len(held)} {word} while you focused", sub, GREEN, 8000,
+                        action=lambda: self.open_search(kind="notifs"))
+
     def pet_context(self):
         hour = datetime.now().hour
         idle = self.pet.idle_seconds() if self.pet else 0
         hidden = (not pref("pet_on") or not self.isVisible() or self.mode in ("video", "mirror", "search")
                   or self.windowOpacity() < 0.05)
         return {"visible": not hidden, "playing": self.playing(), "level": float(self.level),
-                "beat": float(self.beat), "focus": bool(self.timer),
+                "beat": float(self.beat),
+                "focus": bool(self.focus) or bool(self.timer and not self.timer.get("break")),
                 "away": idle > 600, "night_idle": (hour < 6 and idle > 60),
                 "temp": self.weather.get("temp") if self.weather else None}
 
@@ -2961,16 +3047,28 @@ class Island(QWidget):
         self.update()
 
     def _dots_w(self):
-        if not pref("privacy_dots"):
-            return 0
-        n = bool(self.privacy.get("camera")) + bool(self.privacy.get("mic"))
-        return 0 if not n else 10 + 12 * n
+        n = 0
+        if pref("privacy_dots"):
+            n = bool(self.privacy.get("camera")) + bool(self.privacy.get("mic"))
+        w = 10 + 12 * n if n else 0
+        if self.focus:
+            w += 20 if n else 26
+        return w
 
-    def _draw_privacy_dots(self, p, left_center, small=False):
+    def _draw_privacy_dots(self, p, left_center, small=False, focus=False):
         r = 3 if small else 4
         x = left_center.x() + r
         p.save()
         p.setPen(Qt.PenStyle.NoPen)
+        if focus and self.focus:                    # focus: a little purple moon
+            c = QPointF(x + 3, left_center.y())
+            moon = QPainterPath()
+            moon.addEllipse(c, 6, 6)
+            bite = QPainterPath()
+            bite.addEllipse(QPointF(c.x() + 3.6, c.y() - 2.6), 5, 5)
+            p.setBrush(PURPLE)
+            p.drawPath(moon.subtracted(bite))
+            x += 18
         for key, col in (("camera", QColor(48, 209, 88)), ("mic", QColor(255, 159, 10))):
             if self.privacy.get(key):
                 p.setBrush(col)
@@ -4331,6 +4429,7 @@ class Island(QWidget):
         # timer
         if self.timer and self.timer["kind"] == "timer" and self._timer_value() <= 0:
             total = self.timer["total"]
+            was_break = self.timer.get("break")
             self.timer = None
             X.play_alarm()
             if self.mode == "expanded" and not self.pinned:
@@ -4340,7 +4439,10 @@ class Island(QWidget):
             if got:
                 sub += f"  ·  +{PET.banana_count(got)} for {self.pet.state.name}"
                 self.pet.break_until = time.time() + 600       # step away now: a bonus banana
-            self.show_alert("timer", "Time's up", sub, ORANGE, 8000, action=lambda: None)
+            self.show_alert("timer", "Break's over" if was_break else "Time's up", sub, ORANGE, 8000,
+                            action=lambda: None)
+        # focus
+        self._tick_focus()
         # reminders
         self._check_reminders()
         # calendar
@@ -5065,7 +5167,7 @@ class Island(QWidget):
             if kw:
                 self._draw_cricket_chip(p, QRectF(cr.right() - dw - kw, cr.top(), kw, cr.height()))
             if dw:
-                self._draw_privacy_dots(p, QPointF(cr.right() - dw + 4, cr.center().y()))
+                self._draw_privacy_dots(p, QPointF(cr.right() - dw + 4, cr.center().y()), focus=True)
         p.setOpacity(1.0)
         if not self._snow_done:
             self.fx.clear_text()
@@ -6172,10 +6274,19 @@ class Island(QWidget):
             p.drawLine(c + QPointF(-6, 7.5), c + QPointF(6, 7.5))
         elif kind == "call":
             self._draw_camera_icon(p, circle.center(), 15, color)
-        elif kind in ("remind", "notif_ask", "notif_mute"):
+        elif kind in ("remind", "notif_ask", "notif_mute", "notifsum"):
             self._draw_bell(p, circle.center(), 15, color)
         elif kind == "camera":
             self._draw_camera_icon(p, circle.center(), 15, color)
+        elif kind == "focus":
+            c = circle.center()
+            moon = QPainterPath()
+            moon.addEllipse(c, 7.5, 7.5)
+            bite = QPainterPath()
+            bite.addEllipse(QPointF(c.x() + 4.5, c.y() - 3.2), 6.2, 6.2)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(color)
+            p.drawPath(moon.subtracted(bite))
         elif kind == "event":
             cal = QRectF(circle.center().x() - 7, circle.center().y() - 7, 14, 14)
             p.setPen(Qt.PenStyle.NoPen)
@@ -6192,7 +6303,11 @@ class Island(QWidget):
         ft = font(14, QFont.Weight.DemiBold)
         p.setFont(ft)
         title_w = QFontMetrics(ft).horizontalAdvance(title)
-        max_w = (r.right() - 18 - (circle.right() + 10)) * (0.62 if sub else 1.0)
+        avail = r.right() - 18 - (circle.right() + 10)
+        max_w = avail
+        if sub:                                     # the title gets whatever the subtitle leaves
+            sub_w = QFontMetrics(font(13, QFont.Weight.DemiBold)).horizontalAdvance(sub) + 14
+            max_w = max(avail * 0.62, avail - sub_w)
         if title_w > max_w:
             title = QFontMetrics(ft).elidedText(title, Qt.TextElideMode.ElideRight, int(max_w))
             title_w = QFontMetrics(ft).horizontalAdvance(title)
@@ -7044,6 +7159,29 @@ def main():
     pet_state = PET.PetState(os.path.join(DATA_DIR, "pet.json"), log)
     island.pet = PET.PetWindow(pet_state, island.pet_context, island.pet_anchor, log, font_fn=font)
     app.aboutToQuit.connect(pet_state.save)
+    focus_menu = menu.addMenu("Focus")
+
+    def custom_focus():
+        from PySide6.QtWidgets import QInputDialog
+        m, ok = QInputDialog.getInt(None, "Focus", "Focus for how many minutes?", 30, 5, 240, 5)
+        if ok:
+            island.start_focus(m)
+
+    def fill_focus_menu():
+        focus_menu.clear()
+        if island.focus:
+            a = focus_menu.addAction(f"Focusing · {island.focus_status()}")
+            a.setEnabled(False)
+            focus_menu.addAction("End focus", island.end_focus)
+            return
+        focus_menu.addAction("25 min", lambda: island.start_focus(25))
+        focus_menu.addAction("50 min", lambda: island.start_focus(50))
+        focus_menu.addAction("Custom…", custom_focus)
+        focus_menu.addSeparator()
+        focus_menu.addAction("No timer", lambda: island.start_focus(None))
+    focus_menu.aboutToShow.connect(fill_focus_menu)
+    fill_focus_menu()
+
     pet_menu = menu.addMenu("Pet")
 
     def fill_pet_menu():
@@ -7058,7 +7196,7 @@ def main():
         pet_menu.addAction("Rename…", island.pet.card.rename)
         pet_menu.addSeparator()
         pet_menu.addAction("How to earn bananas", lambda: island.show_alert(
-            "remind", "Earn bananas", "Finish a timer · take your break · tick off a reminder · come back daily",
+            "remind", "Earn bananas", "Focus or finish a timer · take your break · tick off a reminder · come back daily",
             ORANGE, 7000))
     pet_menu.aboutToShow.connect(fill_pet_menu)
     fill_pet_menu()

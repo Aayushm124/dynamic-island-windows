@@ -59,6 +59,18 @@ Hover the island to open it. While a song plays it opens on **Music**.
 - **Ctrl + scroll** over the island turns the volume up or down.
 - Next time you hover, it opens on Music again. With nothing playing, it opens straight on Home.
 
+## Focus
+Right-click the island > **Focus** and pick **25 min**, **50 min**, **Custom…** or **No timer**.
+A small purple moon shows in the pill while you focus, and Momo puts on his glasses and reads.
+
+- **Notifications wait.** WhatsApp and other app notifications don't pop up during focus. When it ends you
+  get one summary ("3 notifications while you focused"); click it to see them all.
+- **Bananas.** +1 for every 25 minutes you focus, with or without a timer. A session of 10 minutes or more
+  always earns at least one.
+- **With a timer**, a soft chime plays when it ends: "Focus done". Click it to start a 5-minute break.
+- **Without a timer**, focus runs until you choose right-click > Focus > **End focus**. The menu also shows
+  how long you've been going (or how long is left).
+
 ## Momo, your pet monkey
 Momo leans on the right end of the island and reacts to what you're doing:
 headphones and head-bobbing while music plays, glasses and a tiny book while a **timer** runs
@@ -68,7 +80,7 @@ at 12°C, and a warm coat at 6°C. Its eyes follow your cursor. **Click** to pat
 **hover** for its card (hunger, mood, bananas, streak, **Feed**, **Rename**).
 
 **Earn bananas** by doing good things:
-- finish a timer: +1 for every 25 minutes (at least 10 minutes; stopping early earns nothing)
+- focus, or finish a timer: +1 for every 25 minutes (at least 10 minutes)
 - take your break: +1 if you step away for 3+ minutes within 10 minutes of finishing a timer
 - tick off a reminder: +1
 - open the island each day: +1, and +1 more every 3rd day of a streak

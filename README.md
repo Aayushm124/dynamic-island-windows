@@ -21,6 +21,7 @@ in a little pill at the top of your screen.
 | | |
 |---|---|
 | **Music, everywhere** | Works with Spotify, YouTube in Chrome/Edge and any app in Windows' media controls. Album art, progress bar you can drag, play/pause/skip. |
+| **Focus mode** | Right-click > Focus: 25 min, 50 min, custom or no timer. Notifications wait until you're done, and you earn bananas for Momo. |
 | **Synced lyrics** | Karaoke-style lyrics right in the pill, with a glow that ripples to the beat. |
 | **Search anything** | `Ctrl+Alt+Space`: apps, files, maths, websites, songs - even play a song on YouTube or Spotify without opening it. |
 | **Gemini AI** | Ask anything from the island. It knows the song that's playing and what you copied: *"what does this song mean?"*, *"summarise what I copied"*. Live lyric translation into English or Hindi. |
