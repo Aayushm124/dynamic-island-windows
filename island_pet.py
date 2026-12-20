@@ -225,16 +225,15 @@ def draw_monkey(p, rect, eyes="open", mouth="smile", tilt=0.0, hold="", wear="",
     p.rotate(tilt)
     p.translate(-58, -100)
     _fill(p, BROWN)
-    p.drawEllipse(QPointF(58, 84), 15, 10)            # neck: head and body always join
     if cold >= 3:                                       # warm coat
         _fill(p, COAT)
-        p.drawEllipse(QPointF(58, 103), 24, 22)
+        p.drawEllipse(QPointF(58, 104), 24, 21)
         _stroke(p, COAT_DARK, 1.6, _qpath(("M", 58, 84), ("L", 58, 124)))
         _fill(p, COAT_DARK)
         for yy in (96, 105, 114):
             p.drawEllipse(QPointF(62.5, yy), 1.9, 1.9)
     else:
-        p.drawEllipse(QPointF(58, 103), 24, 22)
+        p.drawEllipse(QPointF(58, 104), 24, 21)
         _fill(p, LIGHT)
         p.drawEllipse(QPointF(58, 108), 14, 13)
     if hold == "up":
