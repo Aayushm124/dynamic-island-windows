@@ -2905,7 +2905,8 @@ class Island(QWidget):
                   or self.windowOpacity() < 0.05)
         return {"visible": not hidden, "playing": self.playing(), "level": float(self.level),
                 "beat": float(self.beat), "focus": bool(self.timer),
-                "away": idle > 600, "night_idle": (hour < 6 and idle > 60)}
+                "away": idle > 600, "night_idle": (hour < 6 and idle > 60),
+                "temp": self.weather.get("temp") if self.weather else None}
 
     def pet_anchor(self):
         return self.geometry()

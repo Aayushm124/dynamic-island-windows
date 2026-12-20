@@ -63,7 +63,8 @@ Hover the island to open it. While a song plays it opens on **Music**.
 Momo leans on the right end of the island and reacts to what you're doing:
 headphones and head-bobbing while music plays, glasses and a tiny book while a **timer** runs
 (that's focus mode), snoozing late at night or when you're away, and a droopy face with an empty
-bowl when it's hungry. Its eyes follow your cursor. **Click** to pat it, **double-click** for a trick,
+bowl when it's hungry. It also dresses for the weather outside: a woolly cap at 18°C or colder, a scarf too
+at 12°C, and a warm coat at 6°C. Its eyes follow your cursor. **Click** to pat it, **double-click** for a trick,
 **hover** for its card (hunger, mood, bananas, streak, **Feed**, **Rename**).
 
 **Earn bananas** by doing good things:

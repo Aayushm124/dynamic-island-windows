@@ -175,9 +175,28 @@ def draw_banana(p, x, y, rot=0.0, s=1.0):
     p.restore()
 
 
+CAP, CAP_DARK = QColor("#e0564b"), QColor("#b8413a")
+SCARF, CREAM = QColor("#2f9e8f"), QColor("#f4f1ea")
+COAT, COAT_DARK = QColor("#d4913a"), QColor("#6b4a2b")
+
+
+def cold_level(temp):
+    """How bundled up Momo gets for an outside temperature in degrees C (None = unknown)."""
+    if temp is None:
+        return 0
+    if temp <= 6:
+        return 3
+    if temp <= 12:
+        return 2
+    if temp <= 18:
+        return 1
+    return 0
+
+
 def draw_monkey(p, rect, eyes="open", mouth="smile", tilt=0.0, hold="", wear="", prop="",
-                pupil=(0.0, 0.0), tail=0.0, squash=1.0):
-    """Draw the monkey scaled into rect (keeps the 120x150 proportions)."""
+                pupil=(0.0, 0.0), tail=0.0, squash=1.0, cold=0):
+    """Draw the monkey scaled into rect (keeps the 120x150 proportions).
+    cold: 0 none, 1 woolly cap, 2 + scarf, 3 + coat (see cold_level)."""
     s = min(rect.width() / 120.0, rect.height() / 150.0)
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -206,10 +225,18 @@ def draw_monkey(p, rect, eyes="open", mouth="smile", tilt=0.0, hold="", wear="",
     p.rotate(tilt)
     p.translate(-58, -100)
     _fill(p, BROWN)
-    p.drawEllipse(QPointF(58, 103), 24, 22)
     p.drawEllipse(QPointF(58, 84), 15, 10)            # neck: head and body always join
-    _fill(p, LIGHT)
-    p.drawEllipse(QPointF(58, 108), 14, 13)
+    if cold >= 3:                                       # warm coat
+        _fill(p, COAT)
+        p.drawEllipse(QPointF(58, 103), 24, 22)
+        _stroke(p, COAT_DARK, 1.6, _qpath(("M", 58, 84), ("L", 58, 124)))
+        _fill(p, COAT_DARK)
+        for yy in (96, 105, 114):
+            p.drawEllipse(QPointF(62.5, yy), 1.9, 1.9)
+    else:
+        p.drawEllipse(QPointF(58, 103), 24, 22)
+        _fill(p, LIGHT)
+        p.drawEllipse(QPointF(58, 108), 14, 13)
     if hold == "up":
         arms = ((("M", 38, 96), ("Q", 22, 86, 26, 70)), (("M", 78, 96), ("Q", 94, 86, 90, 70)))
     elif hold == "front":
@@ -217,7 +244,25 @@ def draw_monkey(p, rect, eyes="open", mouth="smile", tilt=0.0, hold="", wear="",
     else:
         arms = ((("M", 38, 96), ("Q", 28, 108, 36, 118)), (("M", 78, 96), ("Q", 88, 108, 80, 118)))
     for a in arms:
-        _stroke(p, BROWN, 8, _qpath(*a))
+        _stroke(p, COAT if cold >= 3 else BROWN, 8, _qpath(*a))
+        if cold >= 3:                                   # paws peeking out of the sleeves
+            _fill(p, BROWN)
+            p.drawEllipse(QPointF(a[-1][-2], a[-1][-1]), 4.2, 4.2)
+    if cold >= 2:                                       # scarf, with one end hanging
+        p.save()
+        p.translate(64, 86)
+        p.rotate(-8)
+        _fill(p, SCARF)
+        p.drawRoundedRect(QRectF(-4, 0, 9, 22), 3, 3)
+        _stroke(p, CREAM, 1.6, _qpath(("M", -3.5, 8), ("L", 4.5, 8)))
+        _stroke(p, CREAM, 1.6, _qpath(("M", -3.5, 14), ("L", 4.5, 14)))
+        for fx in (-2.5, 0.5, 3.5):
+            _stroke(p, SCARF, 1.4, _qpath(("M", fx, 22), ("L", fx, 25.5)))
+        p.restore()
+        _fill(p, SCARF)
+        p.drawRoundedRect(QRectF(39, 78, 38, 12), 6, 6)
+        for sx in (47, 58, 69):
+            _stroke(p, CREAM, 1.6, _qpath(("M", sx, 79), ("L", sx - 2, 89)))
     if prop == "book":
         _fill(p, QColor("#3b82c4"))
         p.drawRoundedRect(QRectF(38, 94, 40, 26), 3, 3)
@@ -301,6 +346,17 @@ def draw_monkey(p, rect, eyes="open", mouth="smile", tilt=0.0, hold="", wear="",
     elif mouth == "chew":
         _stroke(p, INK, 2.2, _qpath(("M", 52, 64), ("Q", 55, 67, 58, 64), ("Q", 61, 67, 64, 64)))
     # things it wears move with the head
+    if cold >= 1:                                       # woolly cap with a pom-pom
+        cap = _qpath(("M", 27, 33), ("C", 26, 2, 90, 2, 89, 33))
+        cap.closeSubpath()
+        _fill(p, CAP)
+        p.drawPath(cap)
+        _stroke(p, CAP_DARK, 1.4, _qpath(("M", 46, 12), ("Q", 44, 20, 44, 28)))
+        _stroke(p, CAP_DARK, 1.4, _qpath(("M", 70, 12), ("Q", 72, 20, 72, 28)))
+        _fill(p, CAP_DARK)
+        p.drawRoundedRect(QRectF(24, 26, 68, 10), 5, 5)
+        _fill(p, CREAM)
+        p.drawEllipse(QPointF(58, 6), 6, 6)
     if wear == "headphones":
         _stroke(p, QColor("#48484c"), 8, _qpath(("M", 25, 38), ("C", 23, 0, 93, 0, 91, 38)))
         _stroke(p, QColor("#6a6a70"), 2.4, _qpath(("M", 29, 28), ("C", 31, 6, 85, 6, 87, 28)))
@@ -508,7 +564,7 @@ class PetWindow(QWidget):
             tilt = 360 * k
             eyes, mouth = "happy", "open"
         draw_monkey(p, body, eyes=eyes, mouth=mouth, tilt=tilt, hold=hold, wear=wear, prop=prop,
-                    pupil=pupil, tail=tail, squash=squash)
+                    pupil=pupil, tail=tail, squash=squash, cold=cold_level(c.get("temp")))
         # little things around it
         f = self.font_fn(12, QFont.Weight.Bold)
         if mood == "music":
