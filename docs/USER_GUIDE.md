@@ -59,6 +59,16 @@ Hover the island to open it. While a song plays it opens on **Music**.
 - **Ctrl + scroll** over the island turns the volume up or down.
 - Next time you hover, it opens on Music again. With nothing playing, it opens straight on Home.
 
+## Circle to Search
+Open the island's **Home** page and click the round search button next to the clock. The screen freezes:
+scribble around anything (like on Android) or drag a box over it, then pick
+- **Ask Gemini** - Gemini looks at what you circled and explains it in the island. Ask follow-ups there.
+  (Needs your Gemini key: right-click > Gemini AI.) Enter does the same.
+- **Google Lens** - opens Google Lens in your browser with what you circled: shopping, places, plants,
+  homework, translations. The picture is also copied, so if Lens doesn't open you can paste it there.
+
+Esc or right-click cancels. Nothing is saved: the picture only goes to Gemini or Google when you choose.
+
 ## Focus
 Right-click the island > **Focus** and pick **25 min**, **50 min**, **Custom…** or **No timer**.
 A small purple moon shows in the pill while you focus, and Momo puts on his glasses and reads.

@@ -21,6 +21,7 @@ in a little pill at the top of your screen.
 | | |
 |---|---|
 | **Music, everywhere** | Works with Spotify, YouTube in Chrome/Edge and any app in Windows' media controls. Album art, progress bar you can drag, play/pause/skip. |
+| **Circle to Search** | Click the search button on the Home page, circle anything on screen, then Ask Gemini or open it in Google Lens. |
 | **Focus mode** | Right-click > Focus: 25 min, 50 min, custom or no timer. Notifications wait until you're done, and you earn bananas for Momo. |
 | **Synced lyrics** | Karaoke-style lyrics right in the pill, with a glow that ripples to the beat. |
 | **Search anything** | `Ctrl+Alt+Space`: apps, files, maths, websites, songs - even play a song on YouTube or Spotify without opening it. |
@@ -119,6 +120,7 @@ Everyone's island then offers the update.
 |---|---|
 | `dynamic_island.py` | The island: window, drawing, music, search, menus |
 | `island_extras.py` | Themes and effects, weather, calendar, timers, downloads, volume |
+| `island_circle.py` | Circle to Search: the freeze-and-circle screen, Gemini and Google Lens hand-off |
 | `island_pet.py` | Momo the pet monkey: drawing, moods, hunger and bananas, hover card |
 | `island_cricket.py` | Live cricket scores for the teams you follow (data: [SportScore](https://sportscore.com/)) |
 | `island_notify.py` | Notifications from other apps (reads Windows' own notification list) and camera/mic dots |

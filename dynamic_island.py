@@ -78,6 +78,7 @@ import island_remind as REM  # noqa: E402  ("remind me to ... at 5pm")
 import island_notify as NOTE  # noqa: E402  (notifications from other apps, camera/mic dots)
 import island_cricket as CRK  # noqa: E402  (live cricket scores for your teams)
 import island_pet as PET  # noqa: E402  (Momo, the pet monkey)
+import island_circle as CIRCLE  # noqa: E402  (Circle to Search)
 import island_together as TOG  # noqa: E402  (listen together + send files to friends)
 
 # Use Windows' own certificate check for HTTPS (Spotify, lyrics, YouTube). Python's
@@ -1548,6 +1549,8 @@ class Island(QWidget):
         # Gemini
         self.ai = None                   # AI.Gemini, set by main()
         self.ai_hist = []                # [(role, text)] of this conversation
+        self.ai_image = None             # PNG the conversation is about (Circle to Search)
+        self._circle = None
         self.ai_text, self.ai_state, self.ai_rid = "", "idle", 0
         self.ai_scroll, self.ai_follow = 0.0, True
         self.ai_buttons = {}
@@ -2905,6 +2908,53 @@ class Island(QWidget):
         if self.reminders.remove(rid):
             self._pet_earn("reminder", 1, daily_cap=10)
 
+    # ── Circle to Search ─────────────────────────────────────────────────
+    def start_circle(self):
+        """Freeze the screen so something can be circled. The island steps out of the picture first."""
+        if self._circle:
+            return
+        if self.mode in ("expanded", "alert", "level", "notif"):
+            self.mode = "compact"
+            self.pinned = False
+            self.animate()
+        self.setWindowOpacity(0.0)
+        if self.pet:
+            self.pet.setWindowOpacity(0.0)
+        self._circle = True
+        QTimer.singleShot(320, self._circle_grab)
+
+    def _circle_grab(self):
+        try:
+            ov = CIRCLE.CircleOverlay(log, font_fn=font)
+        except Exception as e:
+            log(f"circle: couldn't capture the screen ({e!r})")
+            self._circle_closed()
+            return
+        self._circle = ov
+        ov.chosen.connect(self._on_circle)
+        ov.closed.connect(self._circle_closed)
+        ov.start()
+
+    def _circle_closed(self):
+        self._circle = None
+        self.setWindowOpacity(1.0)
+        if self.pet:
+            self.pet.setWindowOpacity(1.0)
+
+    def _on_circle(self, action, img):
+        self._circle_closed()
+        if action == "lens":
+            CIRCLE.open_in_lens(img, DATA_DIR, webbrowser.open)
+            self.show_alert("download", "Opening Google Lens", "in your browser", BLUE, 3000)
+            return
+        if not (self.ai and self.ai.has_key()):
+            self.connect_gemini()
+            return
+        self._ai_reset()
+        self.ai_image = CIRCLE.png_bytes(img)
+        self.open_search(kind="ai")
+        self.start_ai("What's this? Explain what I circled on my screen.")
+
     # ── focus ────────────────────────────────────────────────────────────
     def start_focus(self, minutes=None):
         """Start focusing, with a timer (minutes) or open-ended (None)."""
@@ -4000,7 +4050,7 @@ class Island(QWidget):
         self.edit.blockSignals(False)
         self._set_placeholder()
         self.ai_pulse.start()
-        self.ai.ask(self.ai_rid, list(self.ai_hist), self._ai_context())
+        self.ai.ask(self.ai_rid, list(self.ai_hist), self._ai_context(), image=self.ai_image)
         log(f"gemini: asked ({len(q)} chars, turn {len(self.ai_hist) // 2 + 1})")
         self.animate(keep_fade=True)
         self.update()
@@ -4008,6 +4058,7 @@ class Island(QWidget):
     def _ai_reset(self):
         self.ai_rid += 1                     # ignore answers still on their way
         self.ai_hist, self.ai_text, self.ai_state = [], "", "idle"
+        self.ai_image = None
         self._ai_doc_src = None
         self.ai_pulse.stop()
 
@@ -4417,7 +4468,7 @@ class Island(QWidget):
         # dim a little late at night
         op = 0.82 if (pref("night_dim") and X.is_night(now) and not self.hovering
                       and self.mode == "compact") else 1.0
-        if abs(self.windowOpacity() - op) > 0.01:
+        if not self._circle and abs(self.windowOpacity() - op) > 0.01:   # (hidden during Circle to Search)
             self.setWindowOpacity(op)
         # downloads
         active, finished = self.downloads.check()
@@ -5083,6 +5134,9 @@ class Island(QWidget):
         if rect and rect.contains(e.position()) and name in ("cricket_open", "cricket_credit"):
             url = CRK.SITE if name == "cricket_credit" or not self.cricket else self.cricket.get("url") or CRK.SITE
             webbrowser.open(url)
+            return
+        if rect and rect.contains(e.position()) and name == "circle":
+            self.start_circle()
             return
         if rect and rect.contains(e.position()) and name == "notif_list":
             self.open_search(kind="notifs")
@@ -5860,6 +5914,7 @@ class Island(QWidget):
         now = datetime.now()
         lx = r.left() + pad + 2
         lw = r.width() - 2 * pad - 140 - 14
+        self._draw_circle_button(p, QPointF(lx + lw - 16, r.top() + 42))
         if self.timer:
             sw = self.timer["kind"] == "stopwatch"
             p.setPen(DIM)
@@ -5902,7 +5957,7 @@ class Island(QWidget):
                 p.drawText(QRectF(lx + tw + 6, r.top() + 44, 40, 20),
                            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, now.strftime("%p"))
             if self.fx.theme == "diwali":
-                X.Effects.draw_diya(p, lx + lw - 14, r.top() + 46, self.fx.t, 1.5)
+                X.Effects.draw_diya(p, lx + lw - 50, r.top() + 46, self.fx.t, 1.5)
             p.setPen(DIM)
             p.setFont(font(14))
             p.drawText(QRectF(lx + 2, r.top() + 72, lw, 20),
@@ -6004,6 +6059,22 @@ class Island(QWidget):
             y += 38
         if self.m:
             self._draw_nowplaying(p, QRectF(r.left() + pad, r.bottom() - 12 - 32, r.width() - 2 * pad - 8, 32))
+
+    def _draw_circle_button(self, p, c):
+        """Home page: Circle to Search."""
+        rad = 16
+        self.buttons["circle"] = QRectF(c.x() - rad - 2, c.y() - rad - 2, 2 * rad + 4, 2 * rad + 4)
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 255, 255, 46 if self.pressed == "circle" else 22))
+        p.drawEllipse(c, rad, rad)
+        s = 7.5
+        for i, col in enumerate(CIRCLE.STROKE):          # the four-colour ring of the search
+            p.setPen(QPen(col, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+            p.drawArc(QRectF(c.x() - s - 1, c.y() - s - 1, 2 * s, 2 * s), (45 + i * 90) * 16, 90 * 16)
+        p.setPen(QPen(FG, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(c + QPointF(s * 0.55, s * 0.55), c + QPointF(s * 1.05, s * 1.05))
+        p.restore()
 
     def _draw_nowplaying(self, p, box):
         """Slim strip on the Home page: the song keeps going, pause/skip without going back."""

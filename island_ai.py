@@ -3,6 +3,7 @@ Gemini AI for the Dynamic Island: streaming answers, "this song" context, lyric 
 Your API key stays on your PC (in %APPDATA%\\DynamicIsland\\island_settings.json).
 """
 import re
+import base64
 import json
 import time
 import threading
@@ -135,11 +136,17 @@ class Gemini(QObject):
         return bool((self.get_key() or "").strip())
 
     # ── questions ──────────────────────────────────────────────────────────
-    def ask(self, rid, history, context):
-        """history: [("user"|"model", text), ...] ending with the new question."""
+    def ask(self, rid, history, context, image=None):
+        """history: [("user"|"model", text), ...] ending with the new question.
+        image: PNG bytes the conversation is about (Circle to Search), sent with the first question."""
         key = (self.get_key() or "").strip()
         contents = [{"role": "user" if role == "user" else "model", "parts": [{"text": text}]}
                     for role, text in history]
+        if image:
+            first = next((c for c in contents if c["role"] == "user"), None)
+            if first:
+                first["parts"].insert(0, {"inline_data": {"mime_type": "image/png",
+                                                          "data": base64.b64encode(image).decode()}})
         body = {"contents": contents,
                 "systemInstruction": {"parts": [{"text": SYSTEM + "\n\n" + context}]},
                 "generationConfig": {"maxOutputTokens": 2048}}
