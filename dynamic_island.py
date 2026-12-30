@@ -2336,6 +2336,9 @@ class Island(QWidget):
     def on_art(self, url, data):
         pm = QPixmap()
         if pm.loadFromData(data):
+            if len(self._art) > 60:                 # search covers: keep the recent ones only
+                for old in list(self._art)[:30]:
+                    self._art.pop(old, None)
             self._art[url] = pm
             if self.mode == "search":
                 self.update()
@@ -4386,6 +4389,9 @@ class Island(QWidget):
         self._apply_translation(key, result, save=complete)   # half-finished ones are retried next time
 
     def _apply_translation(self, key, result, save):
+        if len(self._tr_cache) > 30:
+            for old in list(self._tr_cache)[:15]:
+                self._tr_cache.pop(old, None)
         self._tr_cache[key] = result
         if save:
             save_translation(key, result)
@@ -6854,6 +6860,7 @@ def main():
     V.prepare_webengine()
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
+    QTimer.singleShot(20000, __import__("linecache").clearcache)   # PySide reads every module's source once
 
     media = DemoMedia() if "--demo" in sys.argv else MediaWorker()
     island = Island(media)

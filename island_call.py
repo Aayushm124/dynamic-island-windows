@@ -11,7 +11,7 @@ import sys
 import json
 import random
 
-from PySide6.QtCore import QObject, Signal, Qt, QUrl
+from PySide6.QtCore import QObject, Signal, Qt, QUrl, QTimer
 from PySide6.QtGui import QColor, QPainterPath, QRegion
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 
@@ -73,6 +73,30 @@ button svg{width:22px;height:22px;fill:#fff}
  <button id="big" title="Bigger / smaller"><svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 4v-4h2v6h-6v-2z"/></svg></button>
  <button id="end" title="Hang up"><svg viewBox="0 0 24 24" style="transform:rotate(135deg)"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg></button>
 </div>
+<script>
+// PeerJS talks to its server through this stand-in: Python keeps the real connection open all the time,
+// so this page (and the whole browser engine) only has to exist while a call or message is going on.
+(function(){
+  const socks = {}; let next = 1;
+  const say = o => console.log("ISLAND:" + JSON.stringify(o));
+  class Bridge {
+    constructor(url){ this.id = next++; this.url = url; this.readyState = 0; this._l = {};
+      this.onopen = this.onmessage = this.onclose = this.onerror = null;
+      socks[this.id] = this; say({t: "sig_connect", id: this.id}); }
+    send(data){ if (this.readyState === 1) say({t: "sig_send", id: this.id, data: String(data)}); }
+    close(){ if (this.readyState >= 2) return; this.readyState = 3; say({t: "sig_close", id: this.id});
+      delete socks[this.id]; this._fire("close", {code: 1000}); }
+    addEventListener(t, f){ (this._l[t] = this._l[t] || []).push(f); }
+    removeEventListener(t, f){ this._l[t] = (this._l[t] || []).filter(x => x !== f); }
+    _fire(t, ev){ const h = this["on" + t]; if (h) h.call(this, ev); (this._l[t] || []).forEach(f => f.call(this, ev)); }
+  }
+  Bridge.CONNECTING = 0; Bridge.OPEN = 1; Bridge.CLOSING = 2; Bridge.CLOSED = 3;
+  window.WebSocket = Bridge;
+  window.sigOpen = id => { const b = socks[id]; if (b && b.readyState === 0) { b.readyState = 1; b._fire("open", {}); } };
+  window.sigMsg = (id, data) => { const b = socks[id]; if (b && b.readyState === 1) b._fire("message", {data}); };
+  window.sigClosed = id => { const b = socks[id]; if (b) { b.readyState = 3; delete socks[id]; b._fire("close", {code: 1006}); } };
+})();
+</script>
 <script>%PEERJS%</script>
 <script>
 const PREFIX = %PREFIX%, SERVER = %SERVER%;
@@ -128,6 +152,10 @@ function start(c, name){
   });
 }
 function stop(){ wanted = false; hangup(true); if (peer) peer.destroy(); peer = null; }
+function sleepNow(){                           // the page is about to close: tell friends' islands cleanly
+  for (const k in conns) { try { conns[k].close(); } catch (e) {} }
+  conns = {};
+}
 
 // ── data (messages + call signals) ──
 function setupConn(c2){
@@ -157,10 +185,18 @@ function setupConn(c2){
   c2.on("close", () => { if (conns[from] === c2) delete conns[from]; });
   c2.on("error", () => { if (conns[from] === c2) delete conns[from]; });
 }
+function whenOnline(then, onFail){              // the page may have only just woken up: give it a moment
+  if (peer && peer.open) { then(); return; }
+  const t0 = Date.now();
+  const w = setInterval(() => {
+    if (peer && peer.open) { clearInterval(w); then(); }
+    else if (Date.now() - t0 > 10000) { clearInterval(w); if (onFail) onFail(); }
+  }, 100);
+}
 function sendData(to, obj, onFail, onSent){
   let c2 = conns[to];
   if (c2 && c2.open) { c2.send(obj); if (onSent) onSent(); return; }
-  if (!peer || peer.disconnected) { if (onFail) onFail(); return; }
+  if (!peer || !peer.open) { whenOnline(() => sendData(to, obj, onFail, onSent), onFail); return; }
   c2 = peer.connect(PREFIX + to, {reliable: true, metadata: {name: myName}});
   setupConn(c2);
   let ok = false, done = false;
@@ -345,7 +381,10 @@ async function placeCall(to, name){
   callCode = to; t0 = 0; ui(name, "Calling…"); note(""); document.body.classList.add("alone");
   const s = await getMedia(); if (!s) { endCall("media"); return; }
   showLocal(s);
-  if (!peer || peer.disconnected) { endCall("offline_me"); return; }
+  if (!peer || !peer.open) {
+    const up = await new Promise(res => whenOnline(() => res(true), () => res(false)));
+    if (!up || !call && callCode !== to) { if (!up) endCall("offline_me"); return; }
+  }
   const c2 = peer.call(PREFIX + to, s, {metadata: {name: myName}});
   if (!c2) { endCall("unavailable"); return; }
   wire(c2);
@@ -531,8 +570,140 @@ class CallWindow(QWidget):
         super().resizeEvent(e)
 
 
+SERVER_DEFAULT = {"host": "0.peerjs.com", "port": 443, "path": "/", "secure": True, "key": "peerjs"}
+IDLE_CLOSE_S = 120          # close the browser engine this long after the last call/message activity
+
+
+class Signaling(QObject):
+    """The always-on connection to the PeerJS server, kept by Python (a few KB instead of a browser).
+    Messages for us are passed to the calls page while it's open; an incoming call or message while
+    it's closed wakes it, and what arrived meanwhile is handed over as soon as it's ready."""
+    message = Signal(str)            # a raw server message, for the page
+    wake = Signal()                  # something arrived and the page isn't open
+    state = Signal(str)              # "online" / "offline" / "taken"
+
+    def __init__(self, log=lambda m: None):
+        super().__init__()
+        self.log = log
+        self.ws = None
+        self.peer_id = ""
+        self.token = ""
+        self.open = False
+        self.wanted = False
+        self.retry = 0
+        self.taken = 0
+        self.out_queue = []
+        self.beat = QTimer(self)
+        self.beat.timeout.connect(self._heartbeat)
+        self.again = QTimer(self)
+        self.again.setSingleShot(True)
+        self.again.timeout.connect(self._connect)
+
+    def url(self):
+        srv = dict(SERVER_DEFAULT)
+        srv.update(SERVER or {})
+        path = srv.get("path", "/") or "/"
+        if not path.endswith("/"):
+            path += "/"
+        scheme = "wss" if srv.get("secure", srv.get("port") == 443) else "ws"
+        return (f"{scheme}://{srv['host']}:{srv['port']}{path}peerjs?key={srv.get('key', 'peerjs')}"
+                f"&id={self.peer_id}&token={self.token}&version=1.5.5")
+
+    def start(self, peer_id):
+        if self.wanted and peer_id == self.peer_id and (self.open or self.ws):
+            return
+        self.stop()
+        self.peer_id = peer_id
+        self.token = "".join(random.choice("abcdefghijklmnopqrstuvwxyz0123456789") for _ in range(10))
+        self.wanted, self.retry, self.taken = True, 0, 0
+        self._connect()
+
+    def stop(self):
+        self.wanted = False
+        self.again.stop()
+        self.beat.stop()
+        if self.ws is not None:
+            try:
+                self.ws.sendTextMessage(json.dumps({"type": "LEAVE"})) if self.open else None
+                self.ws.close()
+            except Exception:
+                pass
+            self.ws.deleteLater()
+            self.ws = None
+        if self.open:
+            self.open = False
+            self.state.emit("offline")
+
+    def send(self, text):
+        """A message from the page to the server (heartbeats are ours to send)."""
+        try:
+            m = json.loads(text)
+        except Exception:
+            return
+        if m.get("type") == "HEARTBEAT" or (m.get("type") == "LEAVE" and not m.get("dst")):
+            return                               # ours to send / would sign the whole island out
+        if self.open and self.ws is not None:
+            self.ws.sendTextMessage(text)
+        else:
+            self.out_queue.append(text)
+
+    def _connect(self):
+        if not self.wanted:
+            return
+        from PySide6.QtWebSockets import QWebSocket
+        if self.ws is not None:
+            self.ws.deleteLater()
+        self.ws = QWebSocket()
+        self.ws.textMessageReceived.connect(self._on_text)
+        self.ws.disconnected.connect(self._on_closed)
+        self.ws.open(QUrl(self.url()))
+
+    def _heartbeat(self):
+        if self.open and self.ws is not None:
+            self.ws.sendTextMessage('{"type":"HEARTBEAT"}')
+
+    def _on_text(self, text):
+        try:
+            msg = json.loads(text)
+        except Exception:
+            return
+        t = msg.get("type")
+        if t == "OPEN":
+            self.open, self.retry, self.taken = True, 0, 0
+            self.beat.start(5000)
+            for q in self.out_queue:
+                self.ws.sendTextMessage(q)
+            self.out_queue = []
+            self.state.emit("online")
+            return
+        if t == "ID-TAKEN":                      # an old session of ours still holds the code: wait
+            self.taken += 1
+            self.log(f"call: code still in use, retry {self.taken}")
+            if self.taken > 12:
+                self.state.emit("taken")
+                self.wanted = False
+            return
+        if t == "ERROR":
+            self.log(f"call: server says {msg.get('payload')}")
+        self.message.emit(text)
+
+    def _on_closed(self):
+        was = self.open
+        self.open = False
+        self.beat.stop()
+        if was:
+            self.state.emit("offline")
+        if self.wanted:
+            self.retry += 1
+            self.again.start(5000 if self.taken else min(30000, 3000 * self.retry))
+
+
 class Phone(QObject):
-    """Python side of the calls page. event(dict) carries everything the page reports."""
+    """Python side of the calls page. event(dict) carries everything the page reports.
+
+    To keep the island light, the page (a hidden Chromium) only runs while it's needed: Python holds
+    the always-on server connection, and the page starts when a call or message comes in or goes out,
+    then closes again after IDLE_CLOSE_S without activity."""
     event = Signal(dict)
 
     def __init__(self, log=lambda m: None):
@@ -542,63 +713,186 @@ class Phone(QObject):
         self._loaded = False
         self._queue = []
         self.online = False
+        self.me, self.my_name = "", ""
+        self.relay, self.camera = None, ""
+        self.in_call = False
+        self.last_active = 0.0
+        self.sig = Signaling(log)
+        self.sig.state.connect(self._on_state)
+        self.sig.message.connect(self._on_server_message)
+        self._bridge = None              # id of the page's stand-in socket
+        self._inbox = []                 # server messages waiting for the page
+        self._waking = False
+        self.idle = QTimer(self)
+        self.idle.timeout.connect(self._check_idle)
+        self.idle.start(15000)
 
     def available(self):
         try:
-            import PySide6.QtWebEngineWidgets  # noqa: F401
+            import importlib.util
+            ok = importlib.util.find_spec("PySide6.QtWebEngineWidgets") is not None
             _peerjs_source()
-            return True
+            return ok
         except Exception as e:
             self.log(f"call: not available ({e!r})")
             return False
 
+    # ── the page comes and goes ──────────────────────────────────────────
+    def page_open(self):
+        return self.win is not None
+
+    def _touch(self):
+        import time
+        self.last_active = time.monotonic()
+
+    def _ensure_page(self):
+        self._touch()
+        if self.win is not None:
+            return
+        self.log("call: starting the call engine")
+        self._gen = getattr(self, "_gen", 0) + 1
+        self.win = CallWindow(lambda ev, g=self._gen: self._on_event(ev) if g == self._gen else None, self.log)
+        self._loaded = False
+        self.win.view.setHtml(build_page(), ORIGIN)
+        servers = self.relay if isinstance(self.relay, list) else ([self.relay] if self.relay else [])
+        self._queue = [f"EXTRA_ICE = {json.dumps(servers)}", f"prefCam = {json.dumps(self.camera or '')}"]
+        if self.me:
+            self._queue.append(f"start({json.dumps(self.me)}, {json.dumps(self.my_name)})")
+
+    def _close_page(self):
+        if self.win is None:
+            return
+        self.log("call: call engine idle - closing it to save memory")
+        win, self.win = self.win, None
+        self._gen = getattr(self, "_gen", 0) + 1          # whatever the old page still says is ignored
+        self._loaded, self._queue, self._bridge = False, [], None
+        try:
+            win.view.page().runJavaScript("sleepNow(); stop();")
+        except Exception:
+            pass
+
+        def bye():
+            try:
+                win.view.setPage(None) if hasattr(win.view, "setPage") else None
+            except Exception:
+                pass
+            win.close()
+            win.deleteLater()
+        QTimer.singleShot(1500, bye)
+
+    def _check_idle(self):
+        import time
+        if self.win is None or self.in_call or self._waking:
+            return
+        if time.monotonic() - self.last_active > IDLE_CLOSE_S:
+            self._close_page()
+
+    # ── server connection ────────────────────────────────────────────────
+    def _on_state(self, st):
+        was = self.online
+        self.online = st == "online"
+        if st == "online" and self._bridge is not None and self.win is not None:
+            self._open_bridge()
+        if st == "taken":
+            self.event.emit({"t": "error", "type": "unavailable-id", "msg": "code in use"})
+            return
+        if self.online != was:
+            self.event.emit({"t": "online" if self.online else "offline"})
+
+    def _on_server_message(self, text):
+        if self.win is not None and self._bridge is not None:
+            self._page_js(f"sigMsg({self._bridge}, {json.dumps(text)})")
+            return
+        try:
+            t = json.loads(text).get("type")
+        except Exception:
+            return
+        if self.win is None and t != "OFFER":
+            return                               # leftovers for connections that are already gone
+        self._inbox.append(text)
+        self._inbox = self._inbox[-300:]
+        if self.win is None:
+            self._waking = True
+            self.log("call: incoming - waking the call engine")
+            self._ensure_page()
+
+    def _open_bridge(self):
+        if self._bridge is None or not self.sig.open:
+            return
+        b = self._bridge
+        self._page_js(f"sigOpen({b})")
+        self._page_js(f"sigMsg({b}, {json.dumps(json.dumps({'type': 'OPEN', 'peer': self.sig.peer_id}))})")
+        for text in self._inbox:
+            self._page_js(f"sigMsg({b}, {json.dumps(text)})")
+        self._inbox = []
+        self._waking = False
+
+    def _page_js(self, code):
+        if self.win is not None:
+            self.win.view.page().runJavaScript(code)
+
     def _on_event(self, ev):
         t = ev.get("t")
+        if t == "sig_connect":
+            self._bridge = ev.get("id")
+            self._open_bridge()
+            return
+        if t == "sig_send":
+            self._touch()
+            self.sig.send(ev.get("data", ""))
+            return
+        if t == "sig_close":
+            if ev.get("id") == self._bridge:
+                self._bridge = None
+            return
         if t == "loaded":
             self._loaded = True
             for code in self._queue:
                 self.win.view.page().runJavaScript(code)
             self._queue = []
             return
-        was = self.online
-        if t == "online":
-            self.online = True
-        elif t == "offline":
-            self.online = False
-            if not was:
-                self.event.emit(ev)
-                return                      # still offline: don't fill the log while it retries
+        if t in ("online", "offline"):           # the real connection is Python's: it reports those
+            return
         if t == "cam_log":
             self.log(f"call: {ev.get('msg')}")
             return
+        self._touch()
+        if t in ("ring", "connected", "answered"):
+            self.in_call = True
+        elif t in ("ended", "ring_cancel", "decline", "busy", "cancel", "media_error"):
+            self.in_call = False
         if t == "stats":
             self.log("call stats: " + " ".join(f"{k}={v}" for k, v in ev.items() if k != "t"))
             return
         if t == "file_chunk":
             self.event.emit(ev)
             return
-        if t not in ("online",):
-            self.log(f"call: {ev}" if t not in ("msg",) else f"call: message from {ev.get('from')}")
+        self.log(f"call: {ev}" if t not in ("msg",) else f"call: message from {ev.get('from')}")
         self.event.emit(ev)
 
     def _js(self, code):
+        """Run something on the page, starting it if it's asleep."""
+        self._ensure_page()
         if self._loaded:
             self.win.view.page().runJavaScript(code)
         else:
             self._queue.append(code)
 
+    # ── what the island asks for ─────────────────────────────────────────
     def start(self, my_code, my_name):
-        if self.win is None:
-            self.win = CallWindow(self._on_event, self.log)
-            self.win.view.setHtml(build_page(), ORIGIN)
-        self._js(f"start({json.dumps(my_code)}, {json.dumps(my_name)})")
+        self.me, self.my_name = my_code, my_name
+        self.sig.start(ID_PREFIX + my_code)
+        if self.win is not None:
+            self._js(f"start({json.dumps(my_code)}, {json.dumps(my_name)})")
 
     def stop(self):
-        if self.win is not None:
-            self._js("stop()")
+        self.sig.stop()
+        self.in_call = False
+        self._close_page()
         self.online = False
 
     def call(self, code, name):
+        self.in_call = True
         self._js(f"placeCall({json.dumps(code)}, {json.dumps(name)})")
 
     def answer(self, name):
@@ -608,7 +902,9 @@ class Phone(QObject):
         self._js("decline()")
 
     def hangup(self):
-        self._js("hangup(false)")
+        if self.win is not None:
+            self._js("hangup(false)")
+        self.in_call = False
 
     def send_obj(self, code, obj, tag=""):
         """Send a small JSON message (listen together, file offers) to a friend's island."""
@@ -617,6 +913,7 @@ class Phone(QObject):
     def send_chunk(self, code, fid, seq, data, cb):
         """Send one piece of a file; cb(bytes still queued, or -1 if the connection is gone)."""
         import base64
+        self._touch()
         b64 = base64.b64encode(data).decode("ascii")
         if self._loaded:
             self.win.view.page().runJavaScript(
@@ -636,15 +933,20 @@ class Phone(QObject):
     def set_relay(self, relay):
         """Extra relay (TURN) servers: a dict {"urls", "username", "credential"}, a list of them, or None.
         Applies on the next start()."""
-        servers = relay if isinstance(relay, list) else ([relay] if relay else [])
-        self._js(f"EXTRA_ICE = {json.dumps(servers)}")
-
+        self.relay = relay
+        if self.win is not None:
+            servers = relay if isinstance(relay, list) else ([relay] if relay else [])
+            self._js(f"EXTRA_ICE = {json.dumps(servers)}")
 
     def set_camera(self, name):
-        self._js(f"prefCam = {json.dumps(name or '')}")
+        self.camera = name or ""
+        if self.win is not None:
+            self._js(f"prefCam = {json.dumps(name or '')}")
 
     def set_name(self, name):
-        self._js(f"myName = {json.dumps(name)}")
+        self.my_name = name
+        if self.win is not None:
+            self._js(f"myName = {json.dumps(name)}")
 
 
 def fetch_relays(credentials_url, timeout=10):

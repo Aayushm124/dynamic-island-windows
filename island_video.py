@@ -26,7 +26,9 @@ def prepare_webengine():
     # software video decoding: some laptops' graphics drivers show other people's call video (and
     # sometimes YouTube) as black inside Qt's browser engine; the CPU handles call-sized video easily
     extra = ("--disable-features=HardwareMediaKeyHandling,MediaSessionService --autoplay-policy=no-user-gesture-required"
-             " --disable-accelerated-video-decode")
+             " --disable-accelerated-video-decode"
+             # memory: one page process for the call engine and the video player, no spare ones
+             " --renderer-process-limit=1 --disable-extensions --disable-component-update")
     os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (flags + " " + extra).strip()
     try:
         from PySide6.QtCore import QCoreApplication
@@ -36,9 +38,10 @@ def prepare_webengine():
 
 
 def webengine_available():
+    """Is the browser engine installed? Checked without loading it (loading it costs ~30 MB)."""
     try:
-        import PySide6.QtWebEngineWidgets  # noqa: F401
-        return True
+        import importlib.util
+        return importlib.util.find_spec("PySide6.QtWebEngineWidgets") is not None
     except Exception:
         return False
 
